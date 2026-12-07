@@ -1,5 +1,9 @@
 # Finance Manager Desktop
 
+**[⬇ Baixar para Windows (64 bits)](https://github.com/GabrielRodriguesAndrade/finance-manager-desktop/releases/latest/download/FinanceManager-Windows-x64.msi)**
+
+Abra o arquivo `.msi`, conclua a instalação e procure **Finance Manager** no menu Iniciar.
+
 O Finance Manager é um aplicativo para Windows que ajuda você a acompanhar o dinheiro que entra, o que já saiu e o que ainda está previsto. Você pode usar o app para conferir o mês, entender quanto ainda tem disponível no cartão ou lembrar de uma despesa que está por vir.
 
 ## Do lançamento ao resumo do mês
@@ -46,5 +50,7 @@ Com WiX 6 instalado, gere o MSI em `outputs`:
 
 Teste as regras financeiras com `dotnet test tests/FinanceManager.UnitTests/FinanceManager.UnitTests.csproj`.
 Para testar a API local com SQLite, incluindo a atualização de um banco existente, execute `dotnet test tests/FinanceManager.DesktopTests/FinanceManager.DesktopTests.csproj`.
+
+Para publicar uma nova versão, atualize `Version` no arquivo `scripts/FinanceManager.Installer.wxs` e envie uma tag correspondente, como `v1.0.3`. O GitHub Actions publica o MSI depois dos testes. O botão de download acompanha a última release.
 
 </details>

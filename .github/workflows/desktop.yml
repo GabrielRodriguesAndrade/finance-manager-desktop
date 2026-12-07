@@ -1,6 +1,11 @@
 name: Finance Manager Desktop
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -8,8 +13,19 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.package-version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: Conferir versão do instalador
+        id: package-version
+        run: |
+          $version = ([xml](Get-Content scripts/FinanceManager.Installer.wxs -Raw)).Wix.Package.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Versão inválida: $version" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "A tag $env:GITHUB_REF_NAME deve corresponder à versão v$version do MSI."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -72,5 +88,27 @@ jobs:
           if ($actual.Hash -ne $built.Hash) { throw 'O programa instalado não corresponde ao pacote atual.' }
       - uses: actions/upload-artifact@v4
         with:
-          name: FinanceManager-Windows-x64
+          name: FinanceManager-${{ steps.package-version.outputs.version }}-Windows-x64
           path: outputs/FinanceManager-Instalador-Windows-x64.msi
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FinanceManager-${{ needs.windows.outputs.version }}-Windows-x64
+      - name: Publicar instalador testado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv FinanceManager-Instalador-Windows-x64.msi FinanceManager-Windows-x64.msi
+          gh release create "$GITHUB_REF_NAME" FinanceManager-Windows-x64.msi \
+            --title "Finance Manager Desktop $GITHUB_REF_NAME" \
+            --notes 'Baixe o MSI para Windows de 64 bits, execute o instalador e abra o Finance Manager pelo menu Iniciar. Para atualizar, feche o aplicativo antes de executar o instalador.' \
+            --verify-tag
