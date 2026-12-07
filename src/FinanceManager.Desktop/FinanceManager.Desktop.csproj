@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <WebClient>$(MSBuildThisFileDirectory)..\..\frontend\finance-manager-web</WebClient>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FinanceManager.API\FinanceManager.API.csproj" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3405.78" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+  </ItemGroup>
+  <Target Name="RemoveUnusedWpfReference" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="BuildDesktopWebClient">
+    <Exec WorkingDirectory="$(WebClient)" Command="npm run build -- --mode desktop --outDir dist/desktop --emptyOutDir" />
+    <ItemGroup>
+      <DesktopWebFiles Include="$(WebClient)\dist\desktop\**\*" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CopyDesktopWebClientToOutput" AfterTargets="Build" DependsOnTargets="BuildDesktopWebClient">
+    <Copy SourceFiles="@(DesktopWebFiles)"
+          DestinationFiles="@(DesktopWebFiles->'$(OutDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyDesktopWebClientToPublish" AfterTargets="Publish" DependsOnTargets="BuildDesktopWebClient">
+    <Copy SourceFiles="@(DesktopWebFiles)"
+          DestinationFiles="@(DesktopWebFiles->'$(PublishDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -1,0 +1,27 @@
+# .NET build and IDE artifacts
+[Bb]in/
+[Oo]bj/
+[Tt]est[Rr]esult*/
+.vs/
+*.user
+*.suo
+
+# Local SDK caches
+.dotnet-cli/
+work/dotnet-cli/
+.tools/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# Frontend dependencies and build output
+frontend/**/node_modules/
+frontend/**/dist/
+*.tsbuildinfo
+.pnpm-store/
+.npm-cache/
+.vite/
+outputs/

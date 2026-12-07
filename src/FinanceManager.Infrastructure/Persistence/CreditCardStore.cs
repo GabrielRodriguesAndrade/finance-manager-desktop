@@ -1,0 +1,19 @@
+using FinanceManager.Application.CreditCards;
+using FinanceManager.Domain.Entities;
+using FinanceManager.Domain.Enums;
+using Microsoft.EntityFrameworkCore;
+
+namespace FinanceManager.Infrastructure.Persistence;
+
+public sealed class CreditCardStore(FinanceManagerDbContext dbContext) : ICreditCardStore
+{
+    public Task<bool> NameExistsAsync(Guid userId, string name, CancellationToken cancellationToken) => dbContext.CreditCards.AnyAsync(card => card.UserId == userId && card.Name == name, cancellationToken);
+    public Task<CreditCard?> FindByIdAndUserIdAsync(Guid cardId, Guid userId, CancellationToken cancellationToken) => dbContext.CreditCards.SingleOrDefaultAsync(card => card.Id == cardId && card.UserId == userId, cancellationToken);
+    public async Task<IReadOnlyList<CreditCard>> ListByUserIdAsync(Guid userId, bool includeArchived, CancellationToken cancellationToken) => await dbContext.CreditCards.Where(card => card.UserId == userId && (includeArchived || !card.IsArchived)).OrderBy(card => card.Name).ToListAsync(cancellationToken);
+    public async Task<decimal> SumPendingCreditExpensesAsync(Guid cardId, Guid userId, CancellationToken cancellationToken) =>
+        await dbContext.Expenses
+            .Where(expense => expense.CreditCardId == cardId && expense.UserId == userId && expense.PaymentMethod == PaymentMethod.CreditCard && expense.Status == TransactionStatus.Pending)
+            .SumAsync(expense => (decimal?)expense.Amount.Amount, cancellationToken) ?? 0m;
+    public Task AddAsync(CreditCard card, CancellationToken cancellationToken) => dbContext.CreditCards.AddAsync(card, cancellationToken).AsTask();
+    public Task SaveChangesAsync(CancellationToken cancellationToken) => dbContext.SaveChangesAsync(cancellationToken);
+}
