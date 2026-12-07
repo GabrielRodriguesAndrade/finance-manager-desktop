@@ -20,6 +20,7 @@ public interface IExpenseStore
     Task AddAsync(Expense expense, CancellationToken cancellationToken);
     Task AddInvoiceAsync(Invoice invoice, CancellationToken cancellationToken);
     Task AddInvoiceItemAsync(InvoiceItem item, CancellationToken cancellationToken);
+    Task RemoveOpenInvoiceItemAsync(Guid expenseId, Guid userId, CancellationToken cancellationToken);
     void Remove(Expense expense);
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }
@@ -87,7 +88,7 @@ public sealed class ExpenseService(IExpenseStore expenseStore)
                     await expenseStore.AddInvoiceAsync(invoice, cancellationToken);
                 }
 
-                var item = new InvoiceItem(userId, invoice.Id, InvoiceDescription(command.Description), expense.Amount, command.OccurredOn, expense.InstallmentNumber, expense.InstallmentCount);
+                var item = new InvoiceItem(userId, invoice.Id, InvoiceDescription(command.Description), expense.Amount, command.OccurredOn, expense.InstallmentNumber, expense.InstallmentCount, expense.Id);
                 invoice.AddItem(item, nowUtc);
                 await expenseStore.AddInvoiceItemAsync(item, cancellationToken);
             }
@@ -119,7 +120,12 @@ public sealed class ExpenseService(IExpenseStore expenseStore)
         var expense = await expenseStore.FindByIdAndUserIdAsync(expenseId, userId, cancellationToken);
         if (expense is null) return false;
         if (status == TransactionStatus.Confirmed) expense.Confirm(nowUtc);
-        else if (status == TransactionStatus.Cancelled) expense.Cancel(nowUtc);
+        else if (status == TransactionStatus.Cancelled)
+        {
+            expense.Cancel(nowUtc);
+            if (expense.PaymentMethod == PaymentMethod.CreditCard)
+                await expenseStore.RemoveOpenInvoiceItemAsync(expense.Id, userId, cancellationToken);
+        }
         else throw new ArgumentOutOfRangeException(nameof(status));
         await expenseStore.SaveChangesAsync(cancellationToken);
         return true;
@@ -129,6 +135,8 @@ public sealed class ExpenseService(IExpenseStore expenseStore)
     {
         var expense = await expenseStore.FindByIdAndUserIdAsync(expenseId, userId, cancellationToken);
         if (expense is null) return false;
+        if (expense.PaymentMethod == PaymentMethod.CreditCard && expense.Status != TransactionStatus.Cancelled)
+            await expenseStore.RemoveOpenInvoiceItemAsync(expense.Id, userId, cancellationToken);
         expenseStore.Remove(expense);
         await expenseStore.SaveChangesAsync(cancellationToken);
         return true;

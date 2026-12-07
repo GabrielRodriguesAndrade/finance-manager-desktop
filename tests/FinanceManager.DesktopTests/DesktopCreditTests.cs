@@ -1,0 +1,148 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using FinanceManager.API.Infrastructure;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+public sealed class DesktopCreditTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreditIsCountedOnceAndOnlyOpenInstallmentsCanBeCancelled(bool migrateLegacyDatabase)
+    {
+        SQLitePCL.Batteries_V2.Init();
+        var folder = Directory.CreateTempSubdirectory();
+        var database = Path.Combine(folder.FullName, "test.db");
+        var options = new DesktopHostOptions(database, folder.FullName);
+        var account = new { email = "desktop@example.invalid", password = "TestPassword123" };
+        var otherAccount = new { email = "other@example.invalid", password = "OtherPassword123" };
+        Guid firstExpense;
+        Guid isolatedCard;
+        Guid category;
+        try
+        {
+            await using (var app = FinanceManagerHost.Build([], options))
+            {
+                await DesktopHosting.InitializeDatabaseAsync(app);
+                await app.StartAsync();
+                using var client = Client(app.Urls.Single());
+                await Call(client, "/auth/register", account, HttpStatusCode.Accepted);
+                await Login(client, account);
+                category = Id(await Call(client, "/categories", new { name = "Compras", type = 2 }));
+                isolatedCard = Id(await Call(client, "/credit-cards", new
+                {
+                    name = "Cartão", creditLimit = 200m, currencyCode = "BRL", closingDay = 20, dueDay = 25
+                }));
+                firstExpense = Id(await Call(client, "/expenses", new
+                {
+                    categoryId = category, amount = 100.01m, currencyCode = "BRL", occurredOn = "2026-12-02",
+                    description = "Compra parcelada", paymentMethod = 4, creditCardId = isolatedCard, installmentCount = 2
+                }));
+                await Call(client, "/auth/register", otherAccount, HttpStatusCode.Accepted);
+                await app.StopAsync();
+            }
+
+            if (migrateLegacyDatabase)
+            {
+                await using var connection = new SqliteConnection($"Data Source={database};Pooling=False");
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    DROP INDEX "IX_invoice_items_ExpenseId";
+                    ALTER TABLE invoice_items DROP COLUMN "ExpenseId";
+                    PRAGMA user_version = 0;
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await using (var app = FinanceManagerHost.Build([], options))
+            {
+                await DesktopHosting.InitializeDatabaseAsync(app);
+                await DesktopHosting.InitializeDatabaseAsync(app);
+                await app.StartAsync();
+                using var client = Client(app.Urls.Single());
+                await Login(client, account);
+                await AssertCredit(client, isolatedCard, 99.99m);
+                await Call(client, $"/expenses/{firstExpense}/confirm", new { }, HttpStatusCode.NoContent);
+                await AssertCredit(client, isolatedCard, 99.99m);
+                var report = await Call(client, "/reports/cash-flow?currency=BRL&from=2026-12-01&to=2026-12-31");
+                Assert.Equal(50.01m, report.GetProperty("confirmedExpense").GetDecimal());
+
+                var futureExpense = Assert.Single((await Call(client, "/expenses?from=2027-01-01&to=2027-01-31")).EnumerateArray());
+                var invoices = (await Call(client, "/invoices")).EnumerateArray().ToArray();
+                var futureInvoice = Assert.Single(invoices, invoice => invoice.GetProperty("billingPeriod").GetString() == "2027-01-01");
+                var currentInvoice = Assert.Single(invoices, invoice => invoice.GetProperty("billingPeriod").GetString() == "2026-12-01");
+                await Call(client, $"/expenses/{Id(futureExpense)}/cancel", new { }, HttpStatusCode.NoContent);
+                Assert.Equal(0m, (await Call(client, $"/invoices/{Id(futureInvoice)}")).GetProperty("totalAmount").GetDecimal());
+                await AssertCredit(client, isolatedCard, 149.99m);
+                await Call(client, $"/invoices/{Id(currentInvoice)}/close", new { });
+                await AssertCredit(client, isolatedCard, 149.99m);
+                await Call(client, $"/invoices/{Id(currentInvoice)}/pay", new { });
+                await AssertCredit(client, isolatedCard, 200m);
+
+                var purchase = new
+                {
+                    categoryId = category, amount = 150m, currencyCode = "BRL", occurredOn = "2027-01-03",
+                    description = "Compra na fatura aberta", paymentMethod = 4, creditCardId = isolatedCard
+                };
+                using var responseA = client.PostAsJsonAsync("/api/expenses", purchase);
+                using var responseB = client.PostAsJsonAsync("/api/expenses", purchase);
+                var results = await Task.WhenAll(responseA, responseB);
+                try
+                {
+                    Assert.Single(results, result => result.StatusCode == HttpStatusCode.BadRequest);
+                    var accepted = Assert.Single(results, result => result.StatusCode == HttpStatusCode.Created);
+                    var expense = await accepted.Content.ReadFromJsonAsync<JsonElement>();
+                    await Call(client, $"/invoices/{Id(futureInvoice)}/close", new { });
+                    await Call(client, $"/expenses/{Id(expense)}/cancel", new { }, HttpStatusCode.Conflict);
+                    await AssertCredit(client, isolatedCard, 50m);
+                }
+                finally
+                {
+                    foreach (var result in results) result.Dispose();
+                }
+                await Login(client, otherAccount);
+                Assert.Empty((await Call(client, "/invoices")).EnumerateArray());
+                await Call(client, $"/expenses/{firstExpense}/cancel", new { }, HttpStatusCode.NotFound);
+                await app.StopAsync();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private static HttpClient Client(string origin)
+    {
+        var client = new HttpClient { BaseAddress = new Uri(origin) };
+        client.DefaultRequestHeaders.Add("Origin", origin);
+        return client;
+    }
+
+    private static Guid Id(JsonElement entry) => entry.GetProperty("id").GetGuid();
+
+    private static async Task Login(HttpClient client, object credentials)
+    {
+        var response = await Call(client, "/auth/login", credentials);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", response.GetProperty("accessToken").GetString());
+    }
+
+    private static async Task AssertCredit(HttpClient client, Guid card, decimal expected) =>
+        Assert.Equal(expected, (await Call(client, $"/credit-cards/{card}")).GetProperty("availableLimit").GetDecimal());
+
+    private static async Task<JsonElement> Call(HttpClient client, string path, object? payload = null, HttpStatusCode? expected = null)
+    {
+        using var response = payload is null
+            ? await client.GetAsync("/api" + path)
+            : await client.PostAsJsonAsync("/api" + path, payload);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(expected.HasValue ? response.StatusCode == expected : response.IsSuccessStatusCode,
+            $"{path}: {(int)response.StatusCode} {body}");
+        return string.IsNullOrEmpty(body) ? default : JsonSerializer.Deserialize<JsonElement>(body);
+    }
+}

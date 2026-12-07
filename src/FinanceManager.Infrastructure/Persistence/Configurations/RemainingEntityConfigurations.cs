@@ -49,6 +49,7 @@ internal sealed class InvoiceItemConfiguration : IEntityTypeConfiguration<Invoic
         builder.Property(item => item.InstallmentCount).IsRequired();
         builder.ComplexProperty(item => item.Amount, money => MoneyConfiguration.Configure(money, "Amount"));
         builder.HasIndex(item => new { item.UserId, item.InvoiceId });
+        builder.HasIndex(item => item.ExpenseId).IsUnique();
         builder.HasOne<Invoice>()
             .WithMany()
             .HasForeignKey(item => new { item.InvoiceId, item.UserId })

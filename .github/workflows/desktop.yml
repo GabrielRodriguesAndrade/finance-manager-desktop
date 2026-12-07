@@ -1,0 +1,74 @@
+name: Finance Manager Desktop
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Testar regras financeiras
+        run: dotnet test tests/FinanceManager.UnitTests -c Release
+      - name: Testar API e migração SQLite
+        run: dotnet test tests/FinanceManager.DesktopTests -c Release
+      - name: Gerar instalador atual
+        run: |
+          npm ci --prefix frontend/finance-manager-web
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet tool install wix --version 6.0.2 --tool-path "$env:RUNNER_TEMP/wix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/build-desktop-installer.ps1 -Wix "$env:RUNNER_TEMP/wix/wix.exe"
+      - uses: actions/checkout@v4
+        with:
+          ref: 8891a69acf906fbee51bcd117e70a4d3adeca4ba
+          path: baseline
+      - name: Gerar instalador da versão anterior
+        working-directory: baseline
+        run: |
+          npm ci --prefix frontend/finance-manager-web
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/build-desktop-installer.ps1 -Wix "$env:RUNNER_TEMP/wix/wix.exe"
+      - name: Instalar e atualizar no Windows
+        run: |
+          function Install-Msi($path) {
+            $msi = (Resolve-Path $path).Path
+            $log = "$msi.log"
+            $process = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$log`"" -Wait -PassThru -WindowStyle Hidden
+            if ($process.ExitCode -notin 0,3010) {
+              Get-Content $log -Tail 60
+              throw "Windows Installer retornou $($process.ExitCode)."
+            }
+          }
+          function Installed-Version {
+            @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+              Where-Object DisplayName -eq 'Finance Manager' |
+              Select-Object -ExpandProperty DisplayVersion)
+          }
+          Install-Msi 'baseline/outputs/FinanceManager-Instalador-Windows-x64.msi'
+          $previous = @(Installed-Version)
+          if ($previous.Count -ne 1 -or $previous[0] -ne '1.0.0') { throw "Versão anterior inesperada: $previous" }
+          $data = Join-Path $env:LOCALAPPDATA 'FinanceManager'
+          New-Item -ItemType Directory -Path $data -Force | Out-Null
+          $sentinel = Join-Path $data 'upgrade-test.txt'
+          Set-Content -LiteralPath $sentinel -Value 'preservar'
+          Install-Msi 'outputs/FinanceManager-Instalador-Windows-x64.msi'
+          $expected = ([xml](Get-Content scripts/FinanceManager.Installer.wxs -Raw)).Wix.Package.Version
+          $installed = @(Installed-Version)
+          if ($installed.Count -ne 1 -or $installed[0] -ne $expected) { throw "Versão instalada inesperada: $installed" }
+          if ((Get-Content -LiteralPath $sentinel) -ne 'preservar') { throw 'A atualização alterou o perfil local.' }
+          $actual = Get-FileHash "$env:ProgramFiles/Finance Manager/FinanceManager.Desktop.dll"
+          $built = Get-FileHash 'outputs/finance-manager-desktop/FinanceManager.Desktop.dll'
+          if ($actual.Hash -ne $built.Hash) { throw 'O programa instalado não corresponde ao pacote atual.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinanceManager-Windows-x64
+          path: outputs/FinanceManager-Instalador-Windows-x64.msi

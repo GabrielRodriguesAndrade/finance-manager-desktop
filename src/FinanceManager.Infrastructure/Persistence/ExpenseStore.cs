@@ -19,9 +19,7 @@ public sealed class ExpenseStore(FinanceManagerDbContext dbContext) : IExpenseSt
             .Where(card => card.Id == creditCardId && card.UserId == userId && !card.IsArchived && card.CreditLimit.CurrencyCode == currencyCode)
             .Select(card => (decimal?)card.CreditLimit.Amount)
             .SingleOrDefaultAsync(cancellationToken) ?? 0m;
-        var committed = await dbContext.Expenses
-            .Where(expense => expense.UserId == userId && expense.CreditCardId == creditCardId && expense.PaymentMethod == PaymentMethod.CreditCard && expense.Status == TransactionStatus.Pending)
-            .SumAsync(expense => (decimal?)expense.Amount.Amount, cancellationToken) ?? 0m;
+        var committed = await CreditCardStore.SumUnpaidInvoiceItemsAsync(dbContext, creditCardId, userId, cancellationToken);
         return Math.Max(creditLimit - committed, 0m);
     }
 
@@ -45,6 +43,22 @@ public sealed class ExpenseStore(FinanceManagerDbContext dbContext) : IExpenseSt
     public Task AddAsync(Expense expense, CancellationToken cancellationToken) => dbContext.Expenses.AddAsync(expense, cancellationToken).AsTask();
     public Task AddInvoiceAsync(Invoice invoice, CancellationToken cancellationToken) => dbContext.Invoices.AddAsync(invoice, cancellationToken).AsTask();
     public Task AddInvoiceItemAsync(InvoiceItem item, CancellationToken cancellationToken) => dbContext.InvoiceItems.AddAsync(item, cancellationToken).AsTask();
+
+    public async Task RemoveOpenInvoiceItemAsync(Guid expenseId, Guid userId, CancellationToken cancellationToken)
+    {
+        var match = await (
+            from item in dbContext.InvoiceItems
+            join invoice in dbContext.Invoices on new { item.InvoiceId, item.UserId }
+                equals new { InvoiceId = invoice.Id, invoice.UserId }
+            where item.ExpenseId == expenseId && item.UserId == userId
+            select new { Item = item, invoice.Status }
+        ).SingleOrDefaultAsync(cancellationToken);
+
+        if (match is null || match.Status != InvoiceStatus.Open)
+            throw new InvalidOperationException("The credit expense requires a linked item on an open invoice.");
+
+        dbContext.InvoiceItems.Remove(match.Item);
+    }
     public void Remove(Expense expense) => dbContext.Expenses.Remove(expense);
     public Task SaveChangesAsync(CancellationToken cancellationToken) => dbContext.SaveChangesAsync(cancellationToken);
 }

@@ -11,7 +11,7 @@ public interface ICreditCardStore
     Task<bool> NameExistsAsync(Guid userId, string name, CancellationToken cancellationToken);
     Task<CreditCard?> FindByIdAndUserIdAsync(Guid cardId, Guid userId, CancellationToken cancellationToken);
     Task<IReadOnlyList<CreditCard>> ListByUserIdAsync(Guid userId, bool includeArchived, CancellationToken cancellationToken);
-    Task<decimal> SumPendingCreditExpensesAsync(Guid cardId, Guid userId, CancellationToken cancellationToken);
+    Task<decimal> SumUnpaidCreditAsync(Guid cardId, Guid userId, CancellationToken cancellationToken);
     Task AddAsync(CreditCard card, CancellationToken cancellationToken);
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }
@@ -32,7 +32,7 @@ public sealed class CreditCardService(ICreditCardStore creditCardStore)
     public async Task<CreditCardResponse?> GetAsync(Guid cardId, Guid userId, CancellationToken cancellationToken)
     {
         var card = await creditCardStore.FindByIdAndUserIdAsync(cardId, userId, cancellationToken);
-        return card is null ? null : ToResponse(card, await creditCardStore.SumPendingCreditExpensesAsync(card.Id, userId, cancellationToken));
+        return card is null ? null : ToResponse(card, await creditCardStore.SumUnpaidCreditAsync(card.Id, userId, cancellationToken));
     }
 
     public async Task<IReadOnlyList<CreditCardResponse>> ListAsync(Guid userId, bool includeArchived, CancellationToken cancellationToken)
@@ -41,7 +41,7 @@ public sealed class CreditCardService(ICreditCardStore creditCardStore)
         var responses = new List<CreditCardResponse>(cards.Count);
         foreach (var card in cards)
         {
-            responses.Add(ToResponse(card, await creditCardStore.SumPendingCreditExpensesAsync(card.Id, userId, cancellationToken)));
+            responses.Add(ToResponse(card, await creditCardStore.SumUnpaidCreditAsync(card.Id, userId, cancellationToken)));
         }
         return responses;
     }

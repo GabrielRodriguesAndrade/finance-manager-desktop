@@ -24,7 +24,9 @@ Em **Cartões e faturas**, você pode consultar o limite disponível, fechar uma
 
 Instale pelo arquivo MSI e abra **Finance Manager** no menu Iniciar. Crie uma conta local no primeiro acesso. Depois de ter o Microsoft Edge WebView2 instalado, você pode usar o aplicativo sem internet.
 
-Seus dados ficam no seu computador. Para guardar uma cópia, feche o aplicativo e copie o arquivo `%LOCALAPPDATA%\FinanceManager\finance-manager.db`.
+Seus dados ficam no seu computador. Para guardar uma cópia antes de atualizar, feche o aplicativo e copie o arquivo `%LOCALAPPDATA%\FinanceManager\finance-manager.db`. Na primeira abertura depois da atualização, o app atualiza o banco local em uma transação.
+
+O limite do cartão inclui as parcelas em faturas abertas ou fechadas até o pagamento. Você pode cancelar uma parcela pendente vinculada a uma fatura aberta. Ao atualizar, vínculos antigos com mais de uma correspondência possível são preservados na fatura e ficam indisponíveis para cancelamento pelo lançamento.
 
 <details>
 <summary>Como compilar a partir do código</summary>
@@ -43,5 +45,6 @@ Com WiX 6 instalado, gere o MSI em `outputs`:
 ```
 
 Teste as regras financeiras com `dotnet test tests/FinanceManager.UnitTests/FinanceManager.UnitTests.csproj`.
+Para testar a API local com SQLite, incluindo a atualização de um banco existente, execute `dotnet test tests/FinanceManager.DesktopTests/FinanceManager.DesktopTests.csproj`.
 
 </details>

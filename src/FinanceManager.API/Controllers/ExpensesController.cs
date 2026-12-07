@@ -46,8 +46,11 @@ public sealed class ExpensesController(ExpenseService expenseService) : Controll
     public Task<IActionResult> Cancel(Guid expenseId, CancellationToken cancellationToken) => ChangeStatus(expenseId, TransactionStatus.Cancelled, cancellationToken);
 
     [HttpDelete("{expenseId:guid}")]
-    public async Task<IActionResult> Delete(Guid expenseId, CancellationToken cancellationToken) =>
-        await expenseService.DeleteAsync(expenseId, GetUserId(), cancellationToken) ? NoContent() : NotFound();
+    public async Task<IActionResult> Delete(Guid expenseId, CancellationToken cancellationToken)
+    {
+        try { return await expenseService.DeleteAsync(expenseId, GetUserId(), cancellationToken) ? NoContent() : NotFound(); }
+        catch (InvalidOperationException) { return ExpenseStatusConflict(); }
+    }
 
     private async Task<IActionResult> ChangeStatus(Guid expenseId, TransactionStatus status, CancellationToken cancellationToken)
     {
@@ -56,9 +59,15 @@ public sealed class ExpensesController(ExpenseService expenseService) : Controll
             var changed = await expenseService.ChangeStatusAsync(expenseId, GetUserId(), status, DateTimeOffset.UtcNow, cancellationToken);
             return changed ? NoContent() : NotFound();
         }
-        catch (InvalidOperationException) { return Conflict(new ProblemDetails { Status = StatusCodes.Status409Conflict, Title = "The expense status cannot be changed." }); }
+        catch (InvalidOperationException) { return ExpenseStatusConflict(); }
         catch (DbUpdateConcurrencyException) { return Conflict(new ProblemDetails { Status = StatusCodes.Status409Conflict, Title = "The expense was changed by another request." }); }
     }
+
+    private ConflictObjectResult ExpenseStatusConflict() => Conflict(new ProblemDetails
+    {
+        Status = StatusCodes.Status409Conflict,
+        Title = "Não foi possível alterar o lançamento. Uma parcela de crédito só pode ser cancelada se estiver vinculada a uma fatura aberta."
+    });
 
     private Guid GetUserId()
     {

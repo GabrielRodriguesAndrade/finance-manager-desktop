@@ -10,7 +10,7 @@ public sealed class DashboardStore(FinanceManagerDbContext dbContext) : IDashboa
         await dbContext.Incomes.Where(item => item.UserId == userId && item.Status == TransactionStatus.Confirmed && item.Amount.CurrencyCode == currencyCode && item.OccurredOn >= from && item.OccurredOn <= to).SumAsync(item => (decimal?)item.Amount.Amount, cancellationToken) ?? 0m;
 
     public async Task<decimal> SumExpensesAsync(Guid userId, string currencyCode, DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
-        await dbContext.Expenses.Where(item => item.UserId == userId && item.Status == TransactionStatus.Confirmed && item.Amount.CurrencyCode == currencyCode && item.OccurredOn >= from && item.OccurredOn <= to).SumAsync(item => (decimal?)item.Amount.Amount, cancellationToken) ?? 0m;
+        await dbContext.Expenses.Where(item => item.UserId == userId && item.Status == TransactionStatus.Confirmed && item.PaymentMethod != PaymentMethod.CreditCard && item.Amount.CurrencyCode == currencyCode && item.OccurredOn >= from && item.OccurredOn <= to).SumAsync(item => (decimal?)item.Amount.Amount, cancellationToken) ?? 0m;
 
     public async Task<decimal> SumCardExpensesAsync(Guid userId, string currencyCode, DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
         await dbContext.Expenses.Where(item => item.UserId == userId
@@ -18,7 +18,7 @@ public sealed class DashboardStore(FinanceManagerDbContext dbContext) : IDashboa
             && item.Amount.CurrencyCode == currencyCode
             && item.OccurredOn >= from
             && item.OccurredOn <= to
-            && (item.PaymentMethod == PaymentMethod.DebitCard || item.PaymentMethod == PaymentMethod.CreditCard))
+            && item.PaymentMethod == PaymentMethod.DebitCard)
             .SumAsync(item => (decimal?)item.Amount.Amount, cancellationToken) ?? 0m;
 
     public async Task<decimal> SumInvoiceItemsAsync(Guid userId, string currencyCode, DateOnly from, DateOnly to, CancellationToken cancellationToken)

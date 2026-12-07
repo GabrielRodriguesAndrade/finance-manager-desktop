@@ -1,5 +1,4 @@
 using FinanceManager.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 
 namespace FinanceManager.API.Infrastructure;
@@ -12,12 +11,13 @@ public static class DesktopHosting
     {
         await using var scope = app.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<FinanceManagerDbContext>();
-        await database.Database.EnsureCreatedAsync(cancellationToken);
+        await DesktopDatabase.InitializeAsync(database, cancellationToken);
     }
 
     internal static void Configure(WebApplication app, DesktopHostOptions options)
     {
         var files = new PhysicalFileProvider(options.WebRoot);
+        var writes = new SemaphoreSlim(1, 1);
         app.Lifetime.ApplicationStopped.Register(files.Dispose);
 
         app.Use(async (context, next) =>
@@ -53,7 +53,17 @@ public static class DesktopHosting
                 }
             }
 
-            await next(context);
+            if (!request.Path.StartsWithSegments("/api") || HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
+            {
+                await next(context);
+                return;
+            }
+
+            // A purchase checks the limit and saves several rows. Serialize desktop writes
+            // so another purchase or a change to the invoice cannot intervene.
+            await writes.WaitAsync(context.RequestAborted);
+            try { await next(context); }
+            finally { writes.Release(); }
         });
 
         app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });

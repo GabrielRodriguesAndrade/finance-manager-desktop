@@ -62,6 +62,7 @@ public sealed class ExpenseServiceInstallmentTests
         public Task AddAsync(Expense expense, CancellationToken cancellationToken) { Added.Add(expense); return Task.CompletedTask; }
         public Task AddInvoiceAsync(Invoice invoice, CancellationToken cancellationToken) { Invoices.Add(invoice); return Task.CompletedTask; }
         public Task AddInvoiceItemAsync(InvoiceItem item, CancellationToken cancellationToken) { InvoiceItems.Add(item); return Task.CompletedTask; }
+        public Task RemoveOpenInvoiceItemAsync(Guid expenseId, Guid userId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public void Remove(Expense expense) { }
         public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }

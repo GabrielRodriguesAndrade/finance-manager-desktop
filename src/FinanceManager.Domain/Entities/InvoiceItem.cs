@@ -19,7 +19,8 @@ public sealed class InvoiceItem : Entity
         Money amount,
         DateOnly purchasedOn,
         int installmentNumber,
-        int installmentCount)
+        int installmentCount,
+        Guid? expenseId = null)
     {
         EnsureNotEmpty(userId, nameof(userId));
         EnsureNotEmpty(invoiceId, nameof(invoiceId));
@@ -35,11 +36,13 @@ public sealed class InvoiceItem : Entity
         PurchasedOn = purchasedOn;
         InstallmentNumber = installmentNumber;
         InstallmentCount = installmentCount;
+        ExpenseId = expenseId;
     }
 
     public Guid UserId { get; private set; }
 
     public Guid InvoiceId { get; private set; }
+    public Guid? ExpenseId { get; private set; }
 
     public string Description { get; private set; }
 
