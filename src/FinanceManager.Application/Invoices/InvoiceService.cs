@@ -1,3 +1,4 @@
+using FinanceManager.Application.Expenses;
 using FinanceManager.Domain.Entities;
 using FinanceManager.Domain.Enums;
 using FinanceManager.Domain.ValueObjects;
@@ -19,13 +20,15 @@ public interface IInvoiceStore
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }
 
-public sealed class InvoiceService(IInvoiceStore invoiceStore)
+public sealed class InvoiceService(IInvoiceStore invoiceStore, IExpenseStore expenseStore)
 {
     public async Task<InvoiceResponse> CreateAsync(Guid userId, CreateInvoiceCommand command, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         var currency = new Money(0m, command.CurrencyCode).CurrencyCode;
         if (!await invoiceStore.CreditCardMatchesCurrencyAsync(command.CreditCardId, userId, currency, cancellationToken)) throw new InvoiceCardNotFoundException();
         var invoice = new Invoice(userId, command.CreditCardId, currency, command.BillingPeriod, command.DueOn, nowUtc);
+        if (await expenseStore.FindInvoiceAsync(command.CreditCardId, userId, command.BillingPeriod, cancellationToken) is not null)
+            throw new InvoiceAlreadyExistsException();
         await invoiceStore.AddInvoiceAsync(invoice, cancellationToken);
         await invoiceStore.SaveChangesAsync(cancellationToken);
         return new InvoiceResponse(invoice.Id, invoice.CreditCardId, invoice.CurrencyCode, invoice.BillingPeriod, invoice.DueOn, invoice.Status, 0m);
@@ -51,6 +54,9 @@ public sealed class InvoiceService(IInvoiceStore invoiceStore)
         if (invoice is null) return null;
         var item = new InvoiceItem(userId, invoice.Id, command.Description, new Money(command.Amount, invoice.CurrencyCode), command.PurchasedOn, command.InstallmentNumber, command.InstallmentCount);
         invoice.AddItem(item, nowUtc);
+        var available = await expenseStore.AvailableCreditAsync(invoice.CreditCardId, userId, invoice.CurrencyCode, cancellationToken);
+        if (item.Amount.Amount > available)
+            throw new ExpenseCreditLimitExceededException();
         await invoiceStore.AddItemAsync(item, cancellationToken);
         await invoiceStore.SaveChangesAsync(cancellationToken);
         return await ToResponseAsync(invoice, cancellationToken);
@@ -74,3 +80,4 @@ public sealed class InvoiceService(IInvoiceStore invoiceStore)
     private async Task<InvoiceResponse> ToResponseAsync(Invoice invoice, CancellationToken cancellationToken) => new(invoice.Id, invoice.CreditCardId, invoice.CurrencyCode, invoice.BillingPeriod, invoice.DueOn, invoice.Status, await invoiceStore.SumItemsAsync(invoice.Id, invoice.UserId, cancellationToken));
 }
 public sealed class InvoiceCardNotFoundException : Exception { }
+public sealed class InvoiceAlreadyExistsException : Exception { }

@@ -36,7 +36,15 @@ export const formatMonth = (value: string) => {
 };
 
 export const parseMoney = (value: string) => {
-  const normalized = value.trim().replace(/\s/g, '').replace(/\.(?=\d{3}(?:\D|$))/g, '').replace(',', '.');
+  const input = value.trim();
+  const plain = /^\d+(?:[.,]\d{1,2})?$/.test(input);
+  const grouped = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(input);
+  if (!plain && !grouped) return Number.NaN;
+
+  const normalized = (grouped ? input.replaceAll('.', '') : input).replace(',', '.');
   const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : Number.NaN;
+  if (!Number.isSafeInteger(Math.round(parsed * 100))) return Number.NaN;
+  const [integer, fraction = ''] = normalized.split('.');
+  const expected = `${integer.replace(/^0+(?=\d)/, '')}.${fraction.padEnd(2, '0')}`;
+  return parsed.toFixed(2) === expected ? parsed : Number.NaN;
 };

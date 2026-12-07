@@ -57,8 +57,8 @@ public sealed class CreditCardService(ICreditCardStore creditCardStore)
 
     private static CreditCardResponse ToResponse(CreditCard card, decimal usedLimit)
     {
-        var normalizedUsed = Math.Clamp(usedLimit, 0m, card.CreditLimit.Amount);
-        return new(card.Id, card.Name, card.CreditLimit.Amount, normalizedUsed, card.CreditLimit.Amount - normalizedUsed, card.CreditLimit.CurrencyCode, card.ClosingDay, card.DueDay, card.Color, card.IsArchived);
+        var available = Math.Max(0m, card.CreditLimit.Amount - usedLimit);
+        return new(card.Id, card.Name, card.CreditLimit.Amount, usedLimit, available, card.CreditLimit.CurrencyCode, card.ClosingDay, card.DueDay, card.Color, card.IsArchived);
     }
 }
 public sealed class CreditCardConflictException : Exception { }

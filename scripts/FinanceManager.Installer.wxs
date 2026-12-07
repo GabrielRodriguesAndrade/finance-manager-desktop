@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Finance Manager" Manufacturer="Finance Manager" Version="1.0.1"
+  <Package Name="Finance Manager" Manufacturer="Finance Manager" Version="1.0.2"
            UpgradeCode="1C3858B9-2CB8-43FB-9232-9D73B3B70757" Language="1046" Scope="perMachine">
     <MediaTemplate EmbedCab="yes" />
     <MajorUpgrade DowngradeErrorMessage="Uma versão mais recente do Finance Manager já está instalada." />

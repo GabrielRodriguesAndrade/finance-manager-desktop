@@ -72,9 +72,9 @@ public sealed class ExpenseService(IExpenseStore expenseStore)
 
         if (command.PaymentMethod == PaymentMethod.CreditCard)
         {
+            var billingPeriod = CalculateBillingPeriod(command.OccurredOn, creditCard!.ClosingDay);
             foreach (var expense in expenses)
             {
-                var billingPeriod = CalculateBillingPeriod(expense.OccurredOn, creditCard!.ClosingDay);
                 var invoice = await expenseStore.FindInvoiceAsync(creditCard.Id, userId, billingPeriod, cancellationToken);
                 while (invoice is not null && invoice.Status != InvoiceStatus.Open)
                 {
@@ -91,6 +91,8 @@ public sealed class ExpenseService(IExpenseStore expenseStore)
                 var item = new InvoiceItem(userId, invoice.Id, InvoiceDescription(command.Description), expense.Amount, command.OccurredOn, expense.InstallmentNumber, expense.InstallmentCount, expense.Id);
                 invoice.AddItem(item, nowUtc);
                 await expenseStore.AddInvoiceItemAsync(item, cancellationToken);
+                if (expense.InstallmentNumber < expense.InstallmentCount)
+                    billingPeriod = billingPeriod.AddMonths(1);
             }
         }
 

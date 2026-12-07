@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using FinanceManager.Application.Expenses;
 using FinanceManager.Application.Invoices;
 using Microsoft.AspNetCore.Mvc;
 
@@ -19,12 +20,20 @@ public sealed class InvoicesController(InvoiceService invoiceService) : Controll
     {
         try { var result = await invoiceService.CreateAsync(UserId(), new CreateInvoiceCommand(request.CreditCardId, request.CurrencyCode, request.BillingPeriod, request.DueOn), DateTimeOffset.UtcNow, cancellationToken); return CreatedAtAction(nameof(Get), new { invoiceId = result.Id }, result); }
         catch (InvoiceCardNotFoundException) { return NotFound(); }
+        catch (InvoiceAlreadyExistsException)
+        {
+            return Conflict(new ProblemDetails { Status = StatusCodes.Status409Conflict, Title = "Já existe uma fatura para este cartão e mês." });
+        }
         catch (ArgumentException) { return BadRequest(); }
     }
     [HttpPost("{invoiceId:guid}/items")]
     public async Task<ActionResult<InvoiceResponse>> AddItem(Guid invoiceId, AddInvoiceItemRequest request, CancellationToken cancellationToken)
     {
         try { var result = await invoiceService.AddItemAsync(invoiceId, UserId(), new AddInvoiceItemCommand(request.Description, request.Amount, request.PurchasedOn, request.InstallmentNumber, request.InstallmentCount), DateTimeOffset.UtcNow, cancellationToken); return result is null ? NotFound() : Ok(result); }
+        catch (ExpenseCreditLimitExceededException)
+        {
+            return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Title = "The invoice item exceeds the card's available credit." });
+        }
         catch (ArgumentException) { return BadRequest(); }
         catch (InvalidOperationException) { return BadRequest(); }
     }

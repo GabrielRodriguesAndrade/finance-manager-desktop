@@ -104,6 +104,8 @@ public sealed class DesktopCreditTests
                 {
                     foreach (var result in results) result.Dispose();
                 }
+
+                await VerifyInvoiceAndRecurrenceRules(client, category);
                 await Login(client, otherAccount);
                 Assert.Empty((await Call(client, "/invoices")).EnumerateArray());
                 await Call(client, $"/expenses/{firstExpense}/cancel", new { }, HttpStatusCode.NotFound);
@@ -115,6 +117,61 @@ public sealed class DesktopCreditTests
             SqliteConnection.ClearAllPools();
             folder.Delete(recursive: true);
         }
+    }
+
+    private static async Task VerifyInvoiceAndRecurrenceRules(HttpClient client, Guid categoryId)
+    {
+        var card = Id(await Call(client, "/credit-cards", new
+        {
+            name = "Cartão de teste mensal", creditLimit = 100m, currencyCode = "BRL", closingDay = 20, dueDay = 25
+        }));
+        var invoiceRequest = new { creditCardId = card, currencyCode = "BRL", billingPeriod = "2026-10-01", dueOn = "2026-10-25" };
+        var invoice = Id(await Call(client, "/invoices", invoiceRequest, HttpStatusCode.Created));
+        var conflict = await Call(client, "/invoices", invoiceRequest, HttpStatusCode.Conflict);
+        Assert.Contains("Já existe uma fatura", conflict.GetProperty("title").GetString());
+
+        var manualItem = new
+        {
+            description = "Item manual", amount = 150m, purchasedOn = "2026-10-02",
+            installmentCount = 1, installmentNumber = 1
+        };
+        await Call(client, $"/invoices/{invoice}/items", manualItem, HttpStatusCode.BadRequest);
+        Assert.Equal(0m, (await Call(client, $"/invoices/{invoice}")).GetProperty("totalAmount").GetDecimal());
+        await AssertCredit(client, card, 100m);
+        await Call(client, $"/invoices/{invoice}/items", manualItem with { amount = 10m });
+        await AssertCredit(client, card, 90m);
+        var report = await Call(client, "/reports/cash-flow?currency=BRL&from=2026-10-01&to=2026-10-31");
+        Assert.Equal(10m, report.GetProperty("confirmedExpense").GetDecimal());
+        await Call(client, $"/invoices/{invoice}/close", new { });
+
+        // A closed period in the middle of the schedule must also be skipped.
+        var december = Id(await Call(client, "/invoices", invoiceRequest with
+        {
+            billingPeriod = "2026-12-01", dueOn = "2026-12-25"
+        }));
+        await Call(client, $"/invoices/{december}/close", new { });
+        await Call(client, "/expenses", new
+        {
+            categoryId, amount = 89.99m, currencyCode = "BRL", occurredOn = "2026-10-02",
+            paymentMethod = 4, creditCardId = card, installmentCount = 3
+        }, HttpStatusCode.Created);
+        var schedule = (await Call(client, $"/invoices?creditCardId={card}")).EnumerateArray()
+            .Where(item => item.GetProperty("status").GetInt32() == 1)
+            .OrderBy(item => item.GetProperty("billingPeriod").GetString())
+            .Select(item => (item.GetProperty("billingPeriod").GetString()!, item.GetProperty("totalAmount").GetDecimal()))
+            .ToArray();
+        Assert.Equal(new[] { ("2026-11-01", 30m), ("2027-01-01", 30m), ("2027-02-01", 29.99m) }, schedule);
+        await AssertCredit(client, card, 0.01m);
+
+        const string description = "Assinatura da família";
+        var recurrence = await Call(client, "/recurring-transactions", new
+        {
+            categoryId, type = 2, amount = 10m, currencyCode = "BRL", frequency = 2,
+            nextOccurrenceOn = "2027-01-10", description
+        });
+        Assert.Equal(description, recurrence.GetProperty("description").GetString());
+        var listed = Assert.Single((await Call(client, "/recurring-transactions")).EnumerateArray(), item => Id(item) == Id(recurrence));
+        Assert.Equal(description, listed.GetProperty("description").GetString());
     }
 
     private static HttpClient Client(string origin)
