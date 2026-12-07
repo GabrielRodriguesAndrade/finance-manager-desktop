@@ -1,16 +1,33 @@
 # Finance Manager Desktop
 
-Aplicativo de finanças pessoais para Windows x64. A janela WinForms usa WebView2 para carregar a interface React empacotada. A API .NET roda na própria máquina, e os dados ficam em SQLite.
+O Finance Manager é um aplicativo para Windows que ajuda você a acompanhar o dinheiro que entra, o que já saiu e o que ainda está previsto. Você pode usar o app para conferir o mês, entender quanto ainda tem disponível no cartão ou lembrar de uma despesa que está por vir.
 
-## Funcionalidades
+## Do lançamento ao resumo do mês
 
-Receitas, despesas, categorias, cartões, compras parceladas, faturas, metas, recorrências e relatórios em CSV, Excel e PDF.
+Em **Lançamentos**, registre uma receita ou despesa com valor, data e categoria. Por exemplo, um pagamento pode entrar em **Salário** e uma compra no mercado em **Alimentação**. As categorias ajudam a entender para onde foi o dinheiro quando você consultar o mês.
 
-## Uso
+Um lançamento comum começa como **pendente**. Quando o dinheiro entrar ou a despesa acontecer, confirme o registro. Se a movimentação for descartada, você pode cancelá-la enquanto estiver pendente. A **Visão geral** mostra os totais do período. Receitas e despesas comuns entram no saldo quando confirmadas, e compras no crédito são consideradas no mês da fatura.
 
-Instale pelo MSI e abra pelo menu Iniciar. Crie uma conta no primeiro acesso. O aplicativo usa o Microsoft Edge WebView2 Runtime e funciona offline. O banco fica em `%LOCALAPPDATA%\FinanceManager\finance-manager.db`. Para fazer backup, feche o aplicativo e copie esse arquivo.
+## Como funcionam os cartões
 
-## Compilação
+Cadastre um cartão com limite, dia de fechamento e dia de vencimento. Ao registrar uma compra no crédito, o app associa a compra ao cartão e distribui as parcelas nas faturas correspondentes. Por exemplo, uma compra de **R$ 300 em 3 vezes** aparece como **R$ 100 em cada uma das três faturas**.
+
+Em **Cartões e faturas**, você pode consultar o limite disponível, fechar uma fatura e marcá-la como paga depois de pagar pelo seu banco.
+
+## Planejamento e relatórios
+
+- **Metas** guardam o valor e o prazo de um objetivo, como juntar R$ 3.000 para uma viagem.
+- **Recorrências** registram o valor, a frequência e a próxima data de compromissos como aluguel, salário ou assinaturas. O registro da movimentação continua sendo feito em **Lançamentos**.
+- **Relatórios** ajudam a comparar entradas e saídas por mês e exportar os dados em CSV, Excel ou PDF.
+
+## Como começar
+
+Instale pelo arquivo MSI e abra **Finance Manager** no menu Iniciar. Crie uma conta local no primeiro acesso. Depois de ter o Microsoft Edge WebView2 instalado, você pode usar o aplicativo sem internet.
+
+Seus dados ficam no seu computador. Para guardar uma cópia, feche o aplicativo e copie o arquivo `%LOCALAPPDATA%\FinanceManager\finance-manager.db`.
+
+<details>
+<summary>Como compilar a partir do código</summary>
 
 No Windows, com .NET SDK 10, Node.js/npm e WebView2:
 
@@ -26,3 +43,5 @@ Com WiX 6 instalado, gere o MSI em `outputs`:
 ```
 
 Teste as regras financeiras com `dotnet test tests/FinanceManager.UnitTests/FinanceManager.UnitTests.csproj`.
+
+</details>
