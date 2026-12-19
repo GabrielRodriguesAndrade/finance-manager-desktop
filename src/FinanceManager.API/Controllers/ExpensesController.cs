@@ -66,7 +66,7 @@ public sealed class ExpensesController(ExpenseService expenseService) : Controll
     private ConflictObjectResult ExpenseStatusConflict() => Conflict(new ProblemDetails
     {
         Status = StatusCodes.Status409Conflict,
-        Title = "Não foi possível alterar o lançamento. Uma parcela de crédito só pode ser cancelada se estiver vinculada a uma fatura aberta."
+        Title = "Não foi possível alterar o lançamento. A parcela de crédito precisa estar vinculada a uma fatura aberta."
     });
 
     private Guid GetUserId()

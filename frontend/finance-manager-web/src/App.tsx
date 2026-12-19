@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, authRequest, logoutSession, refreshSession, request, requestPasswordReset, resetPassword, setAccessToken } from './api';
-import type { Category, CreditCard, Dashboard, FinancialGoal, Invoice, RecurringTransaction, Transaction, TransactionKind, View } from './types';
+import type { Category, CreditCard, Dashboard, FinancialGoal, Invoice, RecurringOccurrence, RecurringTransaction, Transaction, TransactionKind, View } from './types';
 import { currentMonth, formatDate, formatMoney, formatMonth, localIsoDate, parseMoney, shiftMonth } from './utils';
 import { downloadWorkbook } from './reportExport';
 
@@ -112,32 +112,75 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => Promise<void> 
   return <main className="auth-layout"><section className="brand" aria-labelledby="brand-title"><span className="eyebrow">FINANCE MANAGER</span><h1 id="brand-title">Seu dinheiro,<br />com clareza.</h1><p>Organize receitas, despesas, cartões, recorrências e metas em um só lugar.</p></section><section className="auth-card" aria-labelledby="auth-title"><div className="segmented" role="tablist" aria-label="Acesso"><button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'active' : ''} onClick={() => { setMode('login'); setNotice(null); }}>Entrar</button><button type="button" role="tab" aria-selected={mode === 'register'} className={mode === 'register' ? 'active' : ''} onClick={() => { setMode('register'); setNotice(null); }}>Criar conta</button></div><h2 id="auth-title">{title}</h2><p className="muted">{mode === 'login' ? 'Acesse sua visão financeira.' : mode === 'register' ? 'Comece a organizar suas finanças hoje.' : mode === 'forgot' ? 'Informe o e-mail cadastrado.' : 'Use o token recebido e escolha uma nova senha.'}</p><form onSubmit={submit}>{mode !== 'reset' && <label>E-mail<input name="email" type="email" autoComplete="email" required /></label>}{mode === 'reset' && <label>Token de recuperação<input name="token" defaultValue={developmentToken} autoComplete="one-time-code" required /></label>}{mode !== 'forgot' && <label>{mode === 'reset' ? 'Nova senha' : 'Senha'}<input name="password" type="password" minLength={mode === 'login' ? undefined : 12} maxLength={128} pattern={mode === 'login' ? undefined : passwordPattern} title={mode === 'login' ? undefined : 'Use pelo menos 12 caracteres, uma letra maiúscula e um número.'} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} aria-describedby={mode !== 'login' ? 'password-help' : undefined} required /></label>}{mode === 'reset' && <label>Confirmar nova senha<input name="confirmPassword" type="password" minLength={12} maxLength={128} pattern={passwordPattern} title="Use pelo menos 12 caracteres, uma letra maiúscula e um número." autoComplete="new-password" required /></label>}{(mode === 'register' || mode === 'reset') && <div id="password-help" className="password-requirements"><strong>Sua senha deve ter:</strong><ul><li>Pelo menos 12 caracteres</li><li>Uma letra maiúscula</li><li>Um número</li></ul></div>}<NoticeView notice={notice} /><button className="primary" disabled={busy}>{busy ? 'Aguarde…' : mode === 'login' ? 'Entrar' : mode === 'register' ? 'Criar conta' : mode === 'forgot' ? 'Gerar recuperação' : 'Redefinir senha'}</button>{!isDesktop && mode === 'login' && <button type="button" className="card-link" onClick={() => { setMode('forgot'); setNotice(null); }}>Esqueci minha senha</button>}{(mode === 'forgot' || mode === 'reset') && <button type="button" className="card-link" onClick={() => { setMode('login'); setNotice(null); }}>Voltar para o login</button>}</form></section></main>;
 }
 
+type DeleteConfirmation = { title: string; description: string; remove: () => void };
+
+function ConfirmDeletion({ confirmation, onClose }: { confirmation: DeleteConfirmation; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+  }, []);
+
+  return <dialog ref={dialog} className="category-dialog" aria-labelledby="delete-title" aria-describedby="delete-description" onClose={onClose}>
+    <header className="category-dialog-header"><h2 id="delete-title">{confirmation.title}</h2></header>
+    <p id="delete-description" className="muted">{confirmation.description}</p>
+    <form method="dialog" className="confirmation-actions">
+      <button className="secondary" autoFocus>Voltar</button>
+      <button type="button" className="secondary danger-action" onClick={() => {
+        dialog.current?.close();
+        confirmation.remove();
+      }}>Excluir</button>
+    </form>
+  </dialog>;
+}
+
+function RecurrenceForecast({ occurrences, categories, balance, period }: {
+  occurrences: RecurringOccurrence[];
+  categories: Category[];
+  balance: number;
+  period: { from: string; to: string };
+}) {
+  if (occurrences.length === 0) return null;
+  const expectedBalance = occurrences.reduce((total, item) => total + (item.type === 1 ? item.amount : -item.amount), balance);
+  return <section className="panel transactions">
+    <SectionHeader title={`Recorrências previstas · ${formatMonth(period.from)}`}
+      action={<strong>Saldo previsto {formatMoney(expectedBalance)}</strong>} />
+    <ul className="forecast-list">
+      {occurrences.map(item => <li key={`${item.recurrenceId}-${item.occurredOn}`}>
+        <span>{item.description || categories.find(category => category.id === item.categoryId)?.name || 'Recorrência'}</span>
+        <time dateTime={item.occurredOn}>{formatDate(item.occurredOn)}</time>
+        <strong className={item.type === 1 ? 'income' : 'expense'}>
+          {item.type === 1 ? '+' : '-'} {formatMoney(item.amount, item.currencyCode)}
+        </strong>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false), [restoring, setRestoring] = useState(true);
   const [view, setView] = useState<View>('dashboard'), [period, setPeriod] = useState(currentMonth);
-  const [dashboard, setDashboard] = useState<Dashboard | null>(null), [categories, setCategories] = useState<Category[]>([]), [items, setItems] = useState<Transaction[]>([]);
-  const [futureItems, setFutureItems] = useState<Transaction[]>([]);
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null), [categories, setCategories] = useState<Category[]>([]), [allItems, setAllItems] = useState<Transaction[]>([]);
+  const [forecast, setForecast] = useState<RecurringOccurrence[]>([]);
+  const [deletion, setDeletion] = useState<DeleteConfirmation | null>(null);
+  const items = allItems.filter(item => item.currencyCode === 'BRL' && item.occurredOn >= period.from && item.occurredOn <= period.to);
   const [goals, setGoals] = useState<FinancialGoal[]>([]), [recurring, setRecurring] = useState<RecurringTransaction[]>([]), [cards, setCards] = useState<CreditCard[]>([]), [invoices, setInvoices] = useState<Invoice[]>([]), [invoice, setInvoice] = useState<Invoice | null>(null);
   const [notice, setNotice] = useState<Notice>(null), [busy, setBusy] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [keepTransactionDraft, setKeepTransactionDraft] = useState(false);
   const restored = useRef(false);
 
   const loadFinancial = async (range = period) => {
     const query = `currency=BRL&from=${range.from}&to=${range.to}`;
-    const futureQuery = `currency=BRL&from=${shiftMonth(range.from, 1).from}`;
-    const getEntries = async (filters: string): Promise<Transaction[]> => {
-      const [incomes, expenses] = await Promise.all([
-        request<Omit<Transaction, 'type'>[]>(`/api/incomes?${filters}`),
-        request<Omit<Transaction, 'type'>[]>(`/api/expenses?${filters}`),
-      ]);
-      return [...incomes.map(item => ({ ...item, type: 1 as const })), ...expenses.map(item => ({ ...item, type: 2 as const }))];
-    };
-    const [summary, current, future] = await Promise.all([
-      request<Dashboard>(`/api/reports/cash-flow?${query}`), getEntries(query), getEntries(futureQuery),
+    const [summary, incomes, expenses, projected] = await Promise.all([
+      request<Dashboard>(`/api/reports/cash-flow?${query}`),
+      request<Omit<Transaction, 'type'>[]>('/api/incomes'),
+      request<Omit<Transaction, 'type'>[]>('/api/expenses'),
+      request<RecurringOccurrence[]>(`/api/recurring-transactions/forecast?from=${range.from}&to=${range.to}`),
     ]);
     setDashboard(summary);
-    setItems(current.sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)));
-    setFutureItems(future.sort((a, b) => a.occurredOn.localeCompare(b.occurredOn)));
+    setAllItems([...incomes.map(item => ({ ...item, type: 1 as const })), ...expenses.map(item => ({ ...item, type: 2 as const }))]
+      .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)));
+    setForecast(projected.filter(item => item.currencyCode === 'BRL'));
   };
   const loadReferenceData = async () => {
     const [categoryData, goalData, recurringData, cardData, invoiceData] = await Promise.all([request<Category[]>('/api/categories'), request<FinancialGoal[]>('/api/financial-goals'), request<RecurringTransaction[]>('/api/recurring-transactions'), request<CreditCard[]>('/api/credit-cards?includeArchived=false'), request<Invoice[]>('/api/invoices')]);
@@ -150,14 +193,15 @@ export default function App() {
   useEffect(() => { if (restored.current) return; restored.current = true; void (async () => { const token = await refreshSession(); if (token) { try { await loadEverything(); setAuthenticated(true); } catch { setAccessToken(null); } } setRestoring(false); })(); }, []);
   const changePeriod = async (direction: number) => { const next = shiftMonth(period.from, direction); setBusy('period'); setNotice(null); try { await loadEverything(next); setPeriod(next); } catch { setNotice({ kind: 'error', text: 'Não foi possível carregar o período selecionado.' }); } finally { setBusy(null); } };
   const action = async (key: string, operation: () => Promise<void>, success: string) => { setBusy(key); setNotice(null); try { await operation(); setNotice({ kind: 'success', text: success }); } catch (error) { setNotice({ kind: 'error', text: error instanceof ApiError && error.message.includes('available credit') ? 'A compra ultrapassa o limite disponível deste cartão.' : error instanceof ApiError && error.status === 409 && (error.message.startsWith('Não foi possível alterar o lançamento.') || error.message === 'Já existe uma fatura para este cartão e mês.') ? error.message : error instanceof ApiError && error.status === 409 ? 'Já existe um registro com estes dados.' : error instanceof ApiError && error.status === 404 ? 'O registro não foi encontrado.' : 'Não foi possível concluir a operação. Revise os dados e tente novamente.' }); } finally { setBusy(null); } };
-  const logout = async () => { setBusy('logout'); await logoutSession(); setAuthenticated(false); setDashboard(null); setItems([]); setFutureItems([]); setCategories([]); setGoals([]); setRecurring([]); setCards([]); setInvoices([]); setInvoice(null); setBusy(null); };
+  const logout = async () => { setBusy('logout'); await logoutSession(); setAuthenticated(false); setDashboard(null); setAllItems([]); setForecast([]); setDeletion(null); setKeepTransactionDraft(false); setCategories([]); setGoals([]); setRecurring([]); setCards([]); setInvoices([]); setInvoice(null); setBusy(null); };
   if (restoring) return <main className="centered"><div className="spinner" /><p>Carregando seu espaço financeiro…</p></main>;
   if (!authenticated) return <AuthScreen onAuthenticated={async () => { await loadEverything(); setAuthenticated(true); }} />;
 
   const nav: { id: View; label: string; shortLabel: string; icon: IconName }[] = [{ id: 'dashboard', label: 'Visão geral', shortLabel: 'Início', icon: 'overview' }, { id: 'transactions', label: 'Lançamentos', shortLabel: 'Lançar', icon: 'transactions' }, { id: 'reports', label: 'Relatórios', shortLabel: 'Relatórios', icon: 'reports' }, { id: 'goals', label: 'Metas', shortLabel: 'Metas', icon: 'goals' }, { id: 'recurring', label: 'Recorrências', shortLabel: 'Recorrências', icon: 'recurring' }, { id: 'cards', label: 'Cartões e faturas', shortLabel: 'Cartões', icon: 'cards' }];
-  const selectView = (next: View) => { setView(next); setNotice(null); setMoreOpen(false); window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  const selectView = (next: View) => { setView(next); setKeepTransactionDraft(false); setNotice(null); setMoreOpen(false); window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
   const mobilePrimary = nav.filter(item => ['dashboard', 'transactions', 'goals', 'cards'].includes(item.id));
   const mobileSecondary = nav.filter(item => ['reports', 'recurring'].includes(item.id));
+  const periodForecast = <RecurrenceForecast occurrences={forecast} categories={categories} balance={dashboard?.balance ?? 0} period={period} />;
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="logo"><span>FM</span><div><strong>Finance Manager</strong><small>Controle financeiro</small></div></div>
@@ -167,19 +211,26 @@ export default function App() {
     <main className="content" aria-busy={Boolean(busy)}>
       <header className="mobile-header"><div className="logo"><span>FM</span><strong>Finance Manager</strong></div><button className="icon-button" aria-label="Sair da conta" onClick={() => void logout()}><Icon name="logout" /></button></header>
       <NoticeView notice={notice} />
-      {view === 'dashboard' && <DashboardView dashboard={dashboard} categories={categories} cards={cards} items={items} period={period} busy={busy} onChangePeriod={changePeriod} onNewTransaction={() => selectView('transactions')} />}
-      {view === 'transactions' && <TransactionsView categories={categories} cards={cards} items={items} futureItems={futureItems} busy={busy} notice={notice} action={action} reloadFinancial={loadFinancial} reloadCategories={loadReferenceData} />}
-      {view === 'reports' && <ReportsView dashboard={dashboard} categories={categories} cards={cards} invoices={invoices} goals={goals} recurring={recurring} items={items} period={period} busy={busy} onChangePeriod={changePeriod} />}
+      {view === 'dashboard' && <DashboardView dashboard={dashboard} categories={categories} cards={cards} items={items} forecast={periodForecast} period={period} busy={busy} onChangePeriod={changePeriod} onNewTransaction={() => selectView('transactions')} />}
+      {(view === 'transactions' || keepTransactionDraft) && <div hidden={view !== 'transactions'}>
+        <TransactionsView categories={categories} cards={cards} items={allItems} forecast={periodForecast} period={period}
+          onChangePeriod={changePeriod} onNewRecurrence={() => selectView('recurring')}
+          onNewCard={() => { selectView('cards'); setKeepTransactionDraft(true); }}
+          confirmDeletion={setDeletion} busy={busy} notice={notice} action={action}
+          reloadFinancial={loadFinancial} reloadCategories={loadReferenceData} />
+      </div>}
+      {view === 'reports' && <ReportsView dashboard={dashboard} categories={categories} cards={cards} invoices={invoices} goals={goals} recurring={recurring} items={items} forecast={periodForecast} period={period} busy={busy} onChangePeriod={changePeriod} />}
       {view === 'goals' && <GoalsView goals={goals} busy={busy} action={action} reload={loadReferenceData} />}
-      {view === 'recurring' && <RecurringView recurring={recurring} categories={categories} busy={busy} action={action} reload={loadEverything} />}
+      {view === 'recurring' && <RecurringView recurring={recurring} categories={categories} confirmDeletion={setDeletion} busy={busy} action={action} reload={loadEverything} />}
       {view === 'cards' && <CardsView cards={cards} invoices={invoices} invoice={invoice} setInvoice={setInvoice} busy={busy} action={action} reload={loadEverything} />}
+      {deletion && <ConfirmDeletion confirmation={deletion} onClose={() => setDeletion(null)} />}
     </main>
     {moreOpen && <><button type="button" className="mobile-menu-backdrop" aria-label="Fechar menu" onClick={() => setMoreOpen(false)} /><div id="mobile-more-menu" className="mobile-more-menu open"><strong>Mais recursos</strong>{mobileSecondary.map(item => <button type="button" key={item.id} onClick={() => selectView(item.id)}><Icon name={item.icon} /><span>{item.label}</span><b aria-hidden="true">›</b></button>)}</div></>}
     <nav className="mobile-nav" aria-label="Navegação principal móvel">{mobilePrimary.map(item => <button type="button" key={item.id} aria-current={view === item.id ? 'page' : undefined} className={view === item.id ? 'active' : ''} onClick={() => selectView(item.id)}><Icon name={item.icon} /><span>{item.shortLabel}</span></button>)}<button type="button" aria-expanded={moreOpen} aria-controls="mobile-more-menu" className={moreOpen || mobileSecondary.some(item => item.id === view) ? 'active' : ''} onClick={() => setMoreOpen(current => !current)}><Icon name="more" /><span>Mais</span></button></nav>
   </div>;
 }
 
-function DashboardView({ dashboard, categories, cards, items, period, busy, onChangePeriod, onNewTransaction }: { dashboard: Dashboard | null; categories: Category[]; cards: CreditCard[]; items: Transaction[]; period: { from: string; to: string }; busy: string | null; onChangePeriod: (direction: number) => Promise<void>; onNewTransaction: () => void }) {
+function DashboardView({ dashboard, categories, cards, items, forecast, period, busy, onChangePeriod, onNewTransaction }: { dashboard: Dashboard | null; categories: Category[]; cards: CreditCard[]; items: Transaction[]; forecast: ReactNode; period: { from: string; to: string }; busy: string | null; onChangePeriod: (direction: number) => Promise<void>; onNewTransaction: () => void }) {
   const [openPalette, setOpenPalette] = useState<'cashflow' | 'category' | 'payment' | null>(null);
   const [palette, setPalette] = useState<DashboardPalette>(() => {
     try {
@@ -235,6 +286,7 @@ function DashboardView({ dashboard, categories, cards, items, period, busy, onCh
   return <>
     <div className="page-title"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>Visão geral</h1><p className="muted">Seu mês financeiro, sem complicação.</p></div><div className="dashboard-title-actions"><div className="period-control"><button aria-label="Mês anterior" disabled={busy === 'period'} onClick={() => void onChangePeriod(-1)}>‹</button><strong>{formatMonth(period.from)}</strong><button aria-label="Próximo mês" disabled={busy === 'period'} onClick={() => void onChangePeriod(1)}>›</button></div><button type="button" className="primary quick-action" onClick={onNewTransaction}><Icon name="plus" />Novo lançamento</button></div></div>
     <section className="summary" aria-label="Resumo do período"><article className="balance" style={{ background: `linear-gradient(135deg, ${palette.balance}, ${palette.balance}cc)` }}><span>Saldo do período</span><strong>{dashboard ? formatMoney(dashboard.balance) : '—'}</strong><small>{formatDate(period.from)} a {formatDate(period.to)}</small></article><article><span>Receitas confirmadas</span><strong style={{ color: palette.income }}>{dashboard ? formatMoney(dashboard.confirmedIncome) : '—'}</strong><small>Entradas realizadas</small></article><article><span>Despesas confirmadas</span><strong style={{ color: palette.expense }}>{dashboard ? formatMoney(confirmedExpense) : '—'}</strong><small>Saídas realizadas</small></article><article className="card-expense-summary" style={{ borderColor: `${palette.card}55`, background: `${palette.card}10` }}><span>Gastos no cartão</span><strong style={{ color: palette.card }}>{dashboard ? formatMoney(cardExpense) : '—'}</strong><small>{confirmedExpense > 0 ? `${Math.round(cardShare)}% das despesas` : 'Cartão à vista, crédito e faturas'}</small></article></section>
+    {forecast}
     <section className="dashboard-grid">
       <article className="panel chart-card"><SectionHeader title="Receitas x despesas" description="Compare as entradas e saídas confirmadas." action={<button type="button" className="secondary compact palette-toggle" aria-expanded={openPalette === 'cashflow'} aria-controls="cashflow-palette" onClick={() => setOpenPalette(current => current === 'cashflow' ? null : 'cashflow')}>◉ Cores</button>} />{openPalette === 'cashflow' && <div id="cashflow-palette" className="chart-palette" aria-label="Cores do gráfico Receitas x despesas"><div><strong>Cores de “Receitas x despesas”</strong><small>Altera as barras e a legenda; cartão e outros também são compartilhados com o gráfico de formas de pagamento.</small></div><div className="palette-fields"><label><span>Receitas</span><input aria-label="Cor das receitas" type="color" value={palette.income} onInput={event => updatePalette('income', event.currentTarget.value)} /></label><label><span>No cartão</span><input aria-label="Cor das despesas no cartão" type="color" value={palette.card} onInput={event => updatePalette('card', event.currentTarget.value)} /></label><label><span>Outros</span><input aria-label="Cor das outras despesas" type="color" value={palette.other} onInput={event => updatePalette('other', event.currentTarget.value)} /></label></div></div>}<div className="column-chart" role="img" aria-label={`Receitas ${formatMoney(dashboard?.confirmedIncome ?? 0)}. Despesas ${formatMoney(confirmedExpense)}, sendo ${formatMoney(cardExpense)} no cartão.`}><div><i className="income-column" style={{ height: `${(dashboard?.confirmedIncome ?? 0) / maximum * 100}%`, background: palette.income }} /><strong>{formatMoney(dashboard?.confirmedIncome ?? 0)}</strong><span>Receitas</span></div><div><i className="expense-column" style={{ height: `${confirmedExpense / maximum * 100}%`, background: expenseGradient }} /><strong>{formatMoney(confirmedExpense)}</strong><span>Despesas</span></div></div><div className="chart-legend"><span><i style={{ background: palette.card }} />No cartão: {formatMoney(cardExpense)}</span><span><i style={{ background: palette.other }} />Outros: {formatMoney(otherExpense)}</span></div></article>
       <article className="panel chart-card"><SectionHeader title="Gastos por categoria" description="Distribuição das despesas confirmadas." action={visible.length > 0 ? <button type="button" className="secondary compact palette-toggle" aria-expanded={openPalette === 'category'} aria-controls="category-palette" onClick={() => setOpenPalette(current => current === 'category' ? null : 'category')}>◉ Cores</button> : undefined} />{openPalette === 'category' && visible.length > 0 && <div id="category-palette" className="chart-palette category-palette" aria-label="Cores do gráfico Gastos por categoria"><div><strong>Cores de “Gastos por categoria”</strong><small>Escolha uma cor para cada categoria exibida no gráfico.</small></div><div className="palette-fields">{visible.map(entry => <label key={entry.id}><span>{entry.label}</span><input aria-label={`Cor de ${entry.label}`} type="color" value={entry.color} onInput={event => { const color = event.currentTarget.value; setCategoryColors(current => ({ ...current, [entry.id]: color })); }} /></label>)}</div><button type="button" className="secondary compact" onClick={() => setCategoryColors({})}>Restaurar cores</button></div>}{visible.length === 0 ? <Empty text="Confirme despesas para ver a distribuição." /> : <div className="pie-layout"><div className="pie-chart" style={{ background: gradient }} role="img" aria-label={visible.map(entry => `${entry.label}: ${Math.round(entry.value / total * 100)}%`).join('. ')}><span>{formatMoney(total)}<small>em gastos</small></span></div><div className="pie-legend">{visible.map(entry => <div key={entry.id}><i style={{ background: entry.color }} /><span>{entry.label}</span><strong>{Math.round(entry.value / total * 100)}%</strong></div>)}</div></div>}</article>
@@ -244,7 +296,7 @@ function DashboardView({ dashboard, categories, cards, items, period, busy, onCh
   </>;
 }
 
-function ReportsView({ dashboard, categories, cards, invoices, goals, recurring, items, period, busy, onChangePeriod }: { dashboard: Dashboard | null; categories: Category[]; cards: CreditCard[]; invoices: Invoice[]; goals: FinancialGoal[]; recurring: RecurringTransaction[]; items: Transaction[]; period: { from: string; to: string }; busy: string | null; onChangePeriod: (direction: number) => Promise<void> }) {
+function ReportsView({ dashboard, categories, cards, invoices, goals, recurring, items, forecast, period, busy, onChangePeriod }: { dashboard: Dashboard | null; categories: Category[]; cards: CreditCard[]; invoices: Invoice[]; goals: FinancialGoal[]; recurring: RecurringTransaction[]; items: Transaction[]; forecast: ReactNode; period: { from: string; to: string }; busy: string | null; onChangePeriod: (direction: number) => Promise<void> }) {
   const [exportFileName, setExportFileName] = useState(`relatorio-financeiro-${period.from.slice(0, 7)}`);
   const safeFileName = () => exportFileName.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/g, '').slice(0, 120) || `relatorio-financeiro-${period.from.slice(0, 7)}`;
   const confirmedExpenses = items.filter(item => item.type === 2 && item.status === 2);
@@ -325,50 +377,93 @@ function ReportsView({ dashboard, categories, cards, invoices, goals, recurring,
   return <>
     <div className="page-title report-title"><div><span className="eyebrow">ANÁLISE FINANCEIRA</span><h1>Relatórios</h1><p className="muted">Entenda o resultado do período e exporte os lançamentos.</p></div><div className="report-controls"><label className="export-file-name">Nome do arquivo<input value={exportFileName} maxLength={120} onChange={event => setExportFileName(event.currentTarget.value)} /></label><div className="period-control"><button aria-label="Mês anterior" disabled={busy === 'period'} onClick={() => void onChangePeriod(-1)}>‹</button><strong>{formatMonth(period.from)}</strong><button aria-label="Próximo mês" disabled={busy === 'period'} onClick={() => void onChangePeriod(1)}>›</button></div><div className="report-export-actions"><button type="button" className="secondary" onClick={exportPdf}>Exportar PDF</button><button type="button" className="secondary" onClick={exportExcel}>Exportar Excel</button><button type="button" className="secondary" onClick={exportCsv} disabled={items.length === 0}>CSV</button></div></div></div>
     <section className="summary report-summary" aria-label="Indicadores do relatório"><article className="balance"><span>Resultado do período</span><strong>{formatMoney(balance)}</strong><small>{margin.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% das receitas</small></article><article><span>Receitas confirmadas</span><strong className="income">{formatMoney(income)}</strong><small>{items.filter(item => item.type === 1 && item.status === 2).length} lançamento(s)</small></article><article><span>Despesas confirmadas</span><strong className="expense">{formatMoney(expense)}</strong><small>{confirmedExpenses.length} lançamento(s)</small></article><article><span>Movimentações pendentes</span><strong>{pending.length}</strong><small>+{formatMoney(pendingIncome)} · -{formatMoney(pendingExpense)}</small></article></section>
+    {forecast}
     <section className="report-grid"><article className="panel"><SectionHeader title="Despesas por categoria" description="Participação sobre as despesas confirmadas." /><ReportRows rows={categoryRows} total={expense} /></article><article className="panel"><SectionHeader title="Gastos por cartão" description="Valores confirmados atribuídos a cada cartão." /><ReportRows rows={cardRows} total={expense} /></article><article className="panel report-detail"><SectionHeader title="Resumo operacional" description={`Período de ${formatDate(period.from)} a ${formatDate(period.to)}.`} /><div className="report-facts"><div><span>Maior categoria de despesa</span><strong>{categoryRows[0]?.label ?? 'Sem despesas'}</strong><small>{formatMoney(categoryRows[0]?.value ?? 0)}</small></div><div><span>Cartão mais utilizado</span><strong>{cardRows[0]?.label ?? 'Sem gastos em cartões'}</strong><small>{formatMoney(cardRows[0]?.value ?? 0)}</small></div><div><span>Participação dos cartões</span><strong>{expense > 0 ? `${Math.round((dashboard?.confirmedCardExpense ?? 0) / expense * 100)}%` : '0%'}</strong><small>{formatMoney(dashboard?.confirmedCardExpense ?? 0)}</small></div><div><span>Saldo médio por dia</span><strong>{formatMoney(balance / Math.max(1, new Date(`${period.to}T12:00:00`).getDate()))}</strong><small>Resultado distribuído no período</small></div></div></article></section>
   </>;
 }
 
-function TransactionsView({ categories, cards, items, futureItems, busy, notice, action, reloadFinancial, reloadCategories }: { categories: Category[]; cards: CreditCard[]; items: Transaction[]; futureItems: Transaction[]; busy: string | null; notice: Notice; action: (key: string, operation: () => Promise<void>, success: string) => Promise<void>; reloadFinancial: () => Promise<void>; reloadCategories: () => Promise<void> }) {
+function TransactionsView({ categories, cards, items, forecast, period, onChangePeriod, onNewRecurrence, onNewCard, confirmDeletion, busy, notice, action, reloadFinancial, reloadCategories }: {
+  categories: Category[]; cards: CreditCard[]; items: Transaction[]; forecast: ReactNode;
+  period: { from: string; to: string }; onChangePeriod: (direction: number) => Promise<void>;
+  onNewRecurrence: () => void; onNewCard: () => void; confirmDeletion: (confirmation: DeleteConfirmation) => void;
+  busy: string | null; notice: Notice;
+  action: (key: string, operation: () => Promise<void>, success: string) => Promise<void>;
+  reloadFinancial: () => Promise<void>; reloadCategories: () => Promise<void>;
+}) {
   const [kind, setKind] = useState<TransactionKind>(2);
   const [paymentMethod, setPaymentMethod] = useState<1 | 2 | 3 | 4>(1);
   const categoryDialog = useRef<HTMLDialogElement>(null);
+  const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
+  const [colorChoice, setColorChoice] = useState(pastelCategoryColors[0].value);
   const options = categories.filter(category => category.type === kind);
   const submitTransaction = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); const amount = parseMoney(String(data.get('amount'))); const installmentCount = kind === 2 && paymentMethod === 4 ? Number(data.get('installmentCount')) : 1; void action('transaction', async () => { if (!Number.isFinite(amount) || amount <= 0 || !Number.isInteger(installmentCount) || installmentCount < 1 || installmentCount > 120) throw new Error(); const payload = { categoryId: data.get('categoryId'), amount, currencyCode: 'BRL', occurredOn: data.get('date'), description: data.get('description') || null, ...(kind === 2 ? { paymentMethod, creditCardId: paymentMethod >= 3 ? data.get('creditCardId') : null, installmentCount } : {}) }; await request(`/api/${kind === 1 ? 'incomes' : 'expenses'}`, { method: 'POST', body: JSON.stringify(payload) }); form.reset(); setPaymentMethod(1); await Promise.all([reloadFinancial(), reloadCategories()]); }, kind === 2 && paymentMethod === 4 ? installmentCount > 1 ? `Compra dividida em ${installmentCount} parcelas e adicionada automaticamente às faturas.` : 'Compra adicionada automaticamente à fatura do cartão.' : 'Lançamento adicionado ao saldo do período.'); };
-  const submitCategory = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); void action('category', async () => { await request('/api/categories', { method: 'POST', body: JSON.stringify({ name: data.get('name'), type: Number(data.get('type')), color: data.get('color'), icon: data.get('icon') || null }) }); form.reset(); await reloadCategories(); }, 'Categoria criada.'); };
-  const changeStatus = (item: Transaction, status: 'confirm' | 'cancel') => action(`${status}-${item.id}`, async () => { await request(`/api/${item.type === 1 ? 'incomes' : 'expenses'}/${item.id}/${status}`, { method: 'POST' }); await Promise.all([reloadFinancial(), reloadCategories()]); }, item.paymentMethod === 4 ? status === 'confirm' ? 'Parcela confirmada.' : 'Parcela cancelada e valor correspondente liberado no limite do cartão.' : status === 'confirm' ? 'Lançamento confirmado.' : 'Lançamento cancelado.');
-  const confirmAll = () => action('confirm-all', async () => { await Promise.all(items.filter(item => item.status === 1).map(item => request(`/api/${item.type === 1 ? 'incomes' : 'expenses'}/${item.id}/confirm`, { method: 'POST' }))); await Promise.all([reloadFinancial(), reloadCategories()]); }, 'Todos os lançamentos pendentes foram confirmados.');
-  const deleteTransaction = (item: Transaction) => {
-    if (!window.confirm('Excluir este lançamento?')) return;
-    void action(`delete-${item.id}`, async () => {
+  const submitCategory = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const color = colorChoice === 'custom' ? data.get('customColor') : colorChoice;
+    void action('category', async () => {
+      await request('/api/categories', { method: 'POST', body: JSON.stringify({
+        name: data.get('name'), type: Number(data.get('type')), color, icon: data.get('icon') || null,
+      }) });
+      form.reset();
+      setColorChoice(pastelCategoryColors[0].value);
+      await reloadCategories();
+    }, 'Categoria criada.');
+  };
+  const deleteTransaction = (item: Transaction) => confirmDeletion({
+    title: 'Excluir lançamento?',
+    description: `O lançamento de ${formatMoney(item.amount, item.currencyCode)} em ${formatDate(item.occurredOn)} será removido.`,
+    remove: () => void action(`delete-${item.id}`, async () => {
       await request(`/api/${item.type === 1 ? 'incomes' : 'expenses'}/${item.id}`, { method: 'DELETE' });
       await Promise.all([reloadFinancial(), reloadCategories()]);
-    }, 'Lançamento excluído.');
-  };
+    }, 'Lançamento excluído.'),
+  });
   const renderTransaction = (item: Transaction) => (<TransactionRow key={item.id} item={item} category={categories.find(category => category.id === item.categoryId)} card={cards.find(card => card.id === item.creditCardId)} actions={<>
-        {item.status === 1
-          ? <button onClick={() => void changeStatus(item, 'confirm')}>Confirmar</button>
-          : <span className={`status status-${item.status}`}>{item.status === 2 ? 'Confirmado' : 'Cancelado'}</span>}
-        {item.status !== 3 && <button className="danger-link" onClick={() => void changeStatus(item, 'cancel')}>
-          {item.paymentMethod === 4 && (item.installmentCount ?? 1) > 1 ? 'Cancelar parcela' : 'Cancelar'}
-        </button>}
+        <span className={`status status-${item.status}`}>{item.status === 1 ? 'Pendente' : item.status === 2 ? 'Confirmado' : 'Cancelado'}</span>
         <button type="button" className="danger-link" disabled={busy === `delete-${item.id}`} onClick={() => deleteTransaction(item)}>Excluir</button>
       </>} />);
-  return <><PageTitle eyebrow="MOVIMENTAÇÕES" title="Lançamentos" description="Registre e acompanhe entradas e saídas." /><section className="launch-form"><article className="panel"><SectionHeader title="Novo lançamento" action={<button type="button" className="secondary" aria-haspopup="dialog" onClick={() => categoryDialog.current?.showModal()}>Gerenciar categorias</button>} /><div className="segmented"><button type="button" aria-pressed={kind === 2} className={kind === 2 ? 'active expense-active' : ''} onClick={() => setKind(2)}>Despesa</button><button type="button" aria-pressed={kind === 1} className={kind === 1 ? 'active income-active' : ''} onClick={() => setKind(1)}>Receita</button></div><form onSubmit={submitTransaction}><label>Categoria<select name="categoryId" required defaultValue=""><option value="" disabled>Selecione</option>{options.map(category => <option key={category.id} value={category.id}>{categoryLabel(category)}</option>)}</select></label><div className="form-row"><label>{paymentMethod === 4 && kind === 2 ? 'Valor total da compra' : 'Valor em reais'}<input name="amount" inputMode="decimal" placeholder="0,00" required /></label><label>Data<input name="date" type="date" defaultValue={localIsoDate()} required /></label></div>{kind === 2 && <><label>Forma de pagamento<select name="paymentMethod" value={paymentMethod} onChange={event => setPaymentMethod(Number(event.target.value) as 1 | 2 | 3 | 4)}><option value="1">Pix</option><option value="2">Dinheiro</option><option value="3">Cartão à vista</option><option value="4">Cartão de crédito</option></select></label>{paymentMethod >= 3 && <label>Cartão utilizado<select name="creditCardId" required defaultValue=""><option value="" disabled>Selecione um cartão</option>{cards.map(card => <option key={card.id} value={card.id}>{card.name} · disponível {formatMoney(card.availableLimit)}</option>)}</select>{cards.length === 0 && <small className="field-help">Cadastre um cartão antes de usar esta forma de pagamento.</small>}</label>}{paymentMethod === 4 && <label>Quantidade de parcelas<select name="installmentCount" required defaultValue="1" aria-describedby="installment-help">{Array.from({ length: 24 }, (_, index) => index + 1).map(count => <option key={count} value={count}>{count === 1 ? '1 parcela (à vista no crédito)' : `${count} parcelas`}</option>)}</select><small id="installment-help" className="field-help field-help-spaced">O valor total compromete o limite agora; uma parcela será lançada a cada mês.</small></label>}</>}<label>Descrição<input name="description" maxLength={160} placeholder="Ex.: supermercado" /></label><button className="primary" disabled={busy === 'transaction' || (kind === 2 && paymentMethod >= 3 && cards.length === 0)}>{busy === 'transaction' ? 'Salvando…' : 'Adicionar lançamento'}</button></form></article><dialog ref={categoryDialog} className="category-dialog" aria-labelledby="category-dialog-title"><header className="category-dialog-header"><h2 id="category-dialog-title">Categorias</h2><button type="button" className="secondary" onClick={() => categoryDialog.current?.close()}>Fechar</button></header><NoticeView notice={notice} /><form onSubmit={submitCategory}><label>Nome<input name="name" maxLength={80} placeholder="Ex.: Alimentação" required /></label><div className="form-row"><label>Tipo<select name="type"><option value="2">Despesa</option><option value="1">Receita</option></select></label><label>Ícone (opcional)<select name="icon" defaultValue=""><option value="">Sem ícone</option>{categoryIcons.map(icon => <option key={icon}>{icon}</option>)}</select></label></div><fieldset className="category-swatches">
+  return <><PageTitle eyebrow="MOVIMENTAÇÕES" title="Lançamentos" description="Registre e acompanhe entradas e saídas." /><section className="launch-form"><article className="panel"><SectionHeader title="Novo lançamento" action={<div className="launch-heading-actions">
+      <button type="button" className="secondary" onClick={onNewRecurrence}>Criar recorrência</button>
+      <button type="button" className="secondary" aria-haspopup="dialog" onClick={() => { categoryDialog.current?.showModal(); setCategoryDialogOpen(true); }}>Gerenciar categorias</button>
+    </div>} /><div className="segmented"><button type="button" aria-pressed={kind === 2} className={kind === 2 ? 'active expense-active' : ''} onClick={() => setKind(2)}>Despesa</button><button type="button" aria-pressed={kind === 1} className={kind === 1 ? 'active income-active' : ''} onClick={() => setKind(1)}>Receita</button></div><form onSubmit={submitTransaction}><label>Categoria<select name="categoryId" required defaultValue=""><option value="" disabled>Selecione</option>{options.map(category => <option key={category.id} value={category.id}>{categoryLabel(category)}</option>)}</select></label><div className="form-row"><label>{paymentMethod === 4 && kind === 2 ? 'Valor total da compra' : 'Valor em reais'}<input name="amount" inputMode="decimal" placeholder="0,00" required /></label><label>Data<input name="date" type="date" defaultValue={localIsoDate()} required /></label></div>{kind === 2 && <><label>Forma de pagamento<select name="paymentMethod" value={paymentMethod} onChange={event => setPaymentMethod(Number(event.target.value) as 1 | 2 | 3 | 4)}><option value="1">Pix</option><option value="2">Dinheiro</option><option value="3">Cartão à vista</option><option value="4">Cartão de crédito</option></select></label>{paymentMethod >= 3 && <div className="transaction-card-picker">
+        <label>Cartão utilizado
+          <select name="creditCardId" required defaultValue="">
+            <option value="" disabled>Selecione um cartão</option>
+            {cards.map(card => <option key={card.id} value={card.id}>{card.name} · disponível {formatMoney(card.availableLimit)}</option>)}
+          </select>
+        </label>
+        <button type="button" className="secondary" onClick={onNewCard}>Criar cartão</button>
+      </div>}
+      {paymentMethod === 4 && <label>Quantidade de parcelas<select name="installmentCount" required defaultValue="1" aria-describedby="installment-help">{Array.from({ length: 24 }, (_, index) => index + 1).map(count => <option key={count} value={count}>{count === 1 ? '1 parcela (à vista no crédito)' : `${count} parcelas`}</option>)}</select><small id="installment-help" className="field-help field-help-spaced">O valor total compromete o limite agora; uma parcela será lançada a cada mês.</small></label>}</>}<label>Descrição<input name="description" maxLength={160} placeholder="Ex.: supermercado" /></label><button className="primary" disabled={busy === 'transaction' || (kind === 2 && paymentMethod >= 3 && cards.length === 0)}>{busy === 'transaction' ? 'Salvando…' : 'Adicionar lançamento'}</button></form></article><dialog ref={categoryDialog} className="category-dialog" onClose={() => setCategoryDialogOpen(false)} aria-labelledby="category-dialog-title"><header className="category-dialog-header"><h2 id="category-dialog-title">Categorias</h2><button type="button" className="secondary" onClick={() => categoryDialog.current?.close()}>Fechar</button></header>{categoryDialogOpen && <NoticeView notice={notice} />}<form onSubmit={submitCategory}><label>Nome<input name="name" maxLength={80} placeholder="Ex.: Alimentação" required /></label><div className="form-row"><label>Tipo<select name="type"><option value="2">Despesa</option><option value="1">Receita</option></select></label><label>Ícone (opcional)<select name="icon" defaultValue=""><option value="">Sem ícone</option>{categoryIcons.map(icon => <option key={icon}>{icon}</option>)}</select></label></div><fieldset className="category-swatches">
         <legend>Cor da categoria</legend>
         <div className="category-swatch-grid">
-          {pastelCategoryColors.map(({ label, value }, index) => (
+          {pastelCategoryColors.map(({ label, value }) => (
             <label key={value} className="category-swatch">
-              <input type="radio" name="color" value={value} defaultChecked={index === 0} />
+              <input type="radio" name="color" value={value} checked={colorChoice === value} onChange={() => setColorChoice(value)} />
               <span aria-hidden="true" style={{ backgroundColor: value }} />
               {label}
             </label>
           ))}
         </div>
-      </fieldset><button className="secondary" disabled={busy === 'category'}>Criar categoria</button></form><div className="chips">{categories.map(category => <span key={category.id} style={{ borderLeftColor: category.color ?? '#7a8b3a' }}>{categoryLabel(category)}<button type="button" aria-label={`Arquivar categoria ${category.name}`} onClick={() => { if (window.confirm(`Arquivar a categoria ${category.name}?`)) void action(`category-${category.id}`, async () => { await request(`/api/categories/${category.id}`, { method: 'DELETE' }); await reloadCategories(); }, 'Categoria arquivada.'); }}>×</button></span>)}</div></dialog></section><section className="panel transactions"><SectionHeader title="Lançamentos do período" description={`${items.length} registro(s) encontrado(s).`} action={items.some(item => item.status === 1) ? <button className="secondary compact" disabled={busy === 'confirm-all'} onClick={() => void confirmAll()}>Confirmar pendentes</button> : undefined} />{items.length === 0 ? <Empty text="Ainda não há lançamentos neste período." /> : <div className="transaction-list">{items.map(renderTransaction)}</div>}</section>{futureItems.length > 0 && <section className="panel transactions">
-      <SectionHeader title="Lançamentos futuros" />
-      <div className="transaction-list">{futureItems.map(renderTransaction)}</div>
-    </section>}</>;
+        <div className="custom-category-color">
+          <label><input type="radio" name="color" value="custom" checked={colorChoice === 'custom'} onChange={() => setColorChoice('custom')} /> Cor personalizada</label>
+          <input type="color" name="customColor" className="color-picker" aria-label="Escolher cor personalizada" defaultValue="#356f66" onChange={() => setColorChoice('custom')} />
+        </div>
+      </fieldset><button className="secondary" disabled={busy === 'category'}>Criar categoria</button></form><div className="chips">{categories.map(category => <span key={category.id} style={{ borderLeftColor: category.color ?? '#7a8b3a' }}>{categoryLabel(category)}<button type="button" aria-label={`Arquivar categoria ${category.name}`} onClick={() => { if (window.confirm(`Arquivar a categoria ${category.name}?`)) void action(`category-${category.id}`, async () => { await request(`/api/categories/${category.id}`, { method: 'DELETE' }); await reloadCategories(); }, 'Categoria arquivada.'); }}>×</button></span>)}</div></dialog></section>
+    <section className="panel transactions">
+      <SectionHeader title="Mês das previsões" action={<div className="period-control">
+        <button type="button" aria-label="Mês anterior" disabled={Boolean(busy)} onClick={() => void onChangePeriod(-1)}>‹</button>
+        <strong>{formatMonth(period.from)}</strong>
+        <button type="button" aria-label="Mês seguinte" disabled={Boolean(busy)} onClick={() => void onChangePeriod(1)}>›</button>
+      </div>} />
+    </section>
+    {forecast}
+    <section className="panel transactions">
+      <SectionHeader title="Todos os lançamentos" description={`${items.length} registro(s) encontrado(s).`} />
+      {items.length === 0 ? <Empty text="Ainda não há lançamentos." /> : <div className="transaction-list">{items.map(renderTransaction)}</div>}
+    </section>
+  </>;
 }
 
 function GoalsView({ goals, busy, action, reload }: { goals: FinancialGoal[]; busy: string | null; action: (key: string, operation: () => Promise<void>, success: string) => Promise<void>; reload: () => Promise<void> }) {
@@ -376,16 +471,17 @@ function GoalsView({ goals, busy, action, reload }: { goals: FinancialGoal[]; bu
   return <><PageTitle eyebrow="PLANEJAMENTO" title="Metas financeiras" description="Defina objetivos com valor e prazo." /><section className="feature-grid"><article className="panel"><SectionHeader title="Nova meta" /><form onSubmit={submit}><label>Nome<input name="name" maxLength={100} placeholder="Ex.: Reserva de emergência" required /></label><label>Valor desejado<input name="amount" inputMode="decimal" placeholder="0,00" required /></label><label>Data-alvo<input name="date" type="date" min={localIsoDate()} required /></label><button className="primary" disabled={busy === 'goal'}>Criar meta</button></form></article><article className="panel span-two"><SectionHeader title="Suas metas" description="O backend atual permite criar e consultar metas." />{goals.length === 0 ? <Empty text="Você ainda não criou nenhuma meta." /> : <div className="card-list">{goals.map(goal => <article key={goal.id}><div className="round-icon">◎</div><div><strong>{goal.name}</strong><small>Até {formatDate(goal.targetDate)}</small></div><div className="right"><strong>{formatMoney(goal.targetAmount, goal.currencyCode)}</strong><span className={`status status-${goal.status}`}>{goal.status === 1 ? 'Ativa' : goal.status === 2 ? 'Atingida' : 'Cancelada'}</span></div></article>)}</div>}</article></section></>;
 }
 
-function RecurringView({ recurring, categories, busy, action, reload }: { recurring: RecurringTransaction[]; categories: Category[]; busy: string | null; action: (key: string, operation: () => Promise<void>, success: string) => Promise<void>; reload: () => Promise<void> }) {
+function RecurringView({ recurring, categories, confirmDeletion, busy, action, reload }: { recurring: RecurringTransaction[]; categories: Category[]; confirmDeletion: (confirmation: DeleteConfirmation) => void; busy: string | null; action: (key: string, operation: () => Promise<void>, success: string) => Promise<void>; reload: () => Promise<void> }) {
   const [kind, setKind] = useState<TransactionKind>(2);
   const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); const amount = parseMoney(String(data.get('amount'))); void action('recurring', async () => { if (!Number.isFinite(amount) || amount <= 0) throw new Error(); await request('/api/recurring-transactions', { method: 'POST', body: JSON.stringify({ categoryId: data.get('categoryId'), type: kind, amount, currencyCode: 'BRL', frequency: Number(data.get('frequency')), nextOccurrenceOn: data.get('nextDate'), endsOn: data.get('endsOn') || null, description: data.get('description') || null }) }); form.reset(); await reload(); }, 'Recorrência criada.'); };
-  const deleteRecurrence = (item: RecurringTransaction) => {
-    if (!window.confirm('Excluir esta recorrência? Os lançamentos já registrados serão mantidos.')) return;
-    void action(`recurring-delete-${item.id}`, async () => {
+  const deleteRecurrence = (item: RecurringTransaction) => confirmDeletion({
+    title: 'Excluir recorrência?',
+    description: 'As próximas ocorrências serão canceladas. Os lançamentos já registrados ficam no histórico.',
+    remove: () => void action(`recurring-delete-${item.id}`, async () => {
       await request(`/api/recurring-transactions/${item.id}`, { method: 'DELETE' });
       await reload();
-    }, 'Recorrência excluída.');
-  };
+    }, 'Recorrência excluída.'),
+  });
   return <><PageTitle eyebrow="AUTOMAÇÃO" title="Recorrências" description="Cadastre compromissos que se repetem." /><section className="feature-grid"><article className="panel"><SectionHeader title="Nova recorrência" /><div className="segmented"><button type="button" aria-pressed={kind === 2} className={kind === 2 ? 'active expense-active' : ''} onClick={() => setKind(2)}>Despesa</button><button type="button" aria-pressed={kind === 1} className={kind === 1 ? 'active income-active' : ''} onClick={() => setKind(1)}>Receita</button></div><form onSubmit={submit}><label>Categoria<select name="categoryId" required defaultValue=""><option value="" disabled>Selecione</option>{categories.filter(category => category.type === kind).map(category => <option key={category.id} value={category.id}>{categoryLabel(category)}</option>)}</select></label><div className="form-row"><label>Valor<input name="amount" inputMode="decimal" placeholder="0,00" required /></label><label>Frequência<select name="frequency"><option value="2">Mensal</option><option value="1">Semanal</option><option value="3">Anual</option></select></label></div><div className="form-row"><label>Próxima ocorrência<input name="nextDate" type="date" defaultValue={localIsoDate()} required /></label><label>Termina em (opcional)<input name="endsOn" type="date" /></label></div><label>Descrição<input name="description" maxLength={160} /></label><button className="primary" disabled={busy === 'recurring'}>Criar recorrência</button></form></article><article className="panel span-two"><SectionHeader title="Recorrências cadastradas" />{recurring.length === 0 ? <Empty text="Nenhuma recorrência cadastrada." /> : <div className="card-list">{recurring.map(item => { const category = categories.find(entry => entry.id === item.categoryId); return <article key={item.id}>{category?.icon && <div className="round-icon" aria-hidden="true">{category.icon}</div>}<div><strong>{item.description || category?.name || 'Categoria'}</strong><small>{item.description && category ? `${category.name} · ` : ''}{frequencyName[item.frequency]}{item.isActive && ` · próxima em ${formatDate(item.nextOccurrenceOn)}`}</small></div><div className="right"><strong className={item.type === 1 ? 'income' : 'expense'}>{item.type === 1 ? '+' : '-'} {formatMoney(item.amount)}</strong><span className="status status-1">{item.isActive ? 'Ativa' : 'Inativa'}</span><button type="button" className="danger-link" disabled={busy === `recurring-delete-${item.id}`} onClick={() => deleteRecurrence(item)}>Excluir</button></div></article>; })}</div>}</article></section></>;
 }
 

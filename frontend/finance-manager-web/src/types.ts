@@ -59,6 +59,16 @@ export type RecurringTransaction = {
   isActive: boolean;
 };
 
+export type RecurringOccurrence = {
+  recurrenceId: string;
+  categoryId: string;
+  type: TransactionKind;
+  amount: number;
+  currencyCode: string;
+  occurredOn: string;
+  description?: string;
+};
+
 export type CreditCard = {
   id: string;
   name: string;

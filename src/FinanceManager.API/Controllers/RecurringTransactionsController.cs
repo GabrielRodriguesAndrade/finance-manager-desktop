@@ -27,6 +27,15 @@ public sealed class RecurringTransactionsController(RecurringTransactionService 
         }
     }
 
+    [HttpGet("forecast")]
+    public async Task<ActionResult<IReadOnlyList<RecurringOccurrenceResponse>>> Forecast(
+        DateOnly? from, DateOnly? to, CancellationToken ct)
+    {
+        if (from is not { } start || to is not { } end) return BadRequest();
+        try { return Ok(await service.ForecastAsync(UserId(), start, end, ct)); }
+        catch (ArgumentException) { return BadRequest(); }
+    }
+
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct) =>
         await service.DeleteAsync(UserId(), id, ct) ? NoContent() : NotFound();

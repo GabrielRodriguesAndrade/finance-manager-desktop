@@ -6,6 +6,7 @@ using FinanceManager.Domain.ValueObjects;
 
 namespace FinanceManager.Application.Recurring;
 public sealed record RecurringTransactionResponse(Guid Id, Guid CategoryId, RecurringTransactionType Type, decimal Amount, string CurrencyCode, RecurrenceFrequency Frequency, DateOnly NextOccurrenceOn, DateOnly? EndsOn, bool IsActive, string? Description);
+public sealed record RecurringOccurrenceResponse(Guid RecurrenceId, Guid CategoryId, RecurringTransactionType Type, decimal Amount, string CurrencyCode, DateOnly OccurredOn, string? Description);
 public sealed record CreateRecurringTransactionCommand(Guid CategoryId, RecurringTransactionType Type, decimal Amount, string CurrencyCode, RecurrenceFrequency Frequency, DateOnly NextOccurrenceOn, DateOnly? EndsOn, string? Description);
 public interface IRecurringTransactionStore
 {
@@ -76,5 +77,18 @@ public sealed class RecurringTransactionService(
     }
 
     public async Task<IReadOnlyList<RecurringTransactionResponse>> ListAsync(Guid userId, CancellationToken ct) => (await store.ListAsync(userId, ct)).Select(ToResponse).ToList();
+
+    public async Task<IReadOnlyList<RecurringOccurrenceResponse>> ForecastAsync(Guid userId, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        if (to < from || to.DayNumber - from.DayNumber > 366)
+            throw new ArgumentException("Invalid forecast period.");
+
+        var schedules = await store.ListDueAsync(userId, to, ct);
+        return schedules.SelectMany(item => item.OccurrencesBetween(from, to).Select(date =>
+                new RecurringOccurrenceResponse(item.Id, item.CategoryId, item.Type, item.Amount.Amount,
+                    item.Amount.CurrencyCode, date, item.Description)))
+            .OrderBy(item => item.OccurredOn).ThenBy(item => item.RecurrenceId).ToList();
+    }
+
     private static RecurringTransactionResponse ToResponse(RecurringTransaction item) => new(item.Id, item.CategoryId, item.Type, item.Amount.Amount, item.Amount.CurrencyCode, item.Frequency, item.NextOccurrenceOn, item.EndsOn, item.IsActive, item.Description);
 }

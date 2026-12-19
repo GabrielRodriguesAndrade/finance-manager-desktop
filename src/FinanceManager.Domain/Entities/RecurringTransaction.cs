@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using FinanceManager.Domain.Common;
 using FinanceManager.Domain.Enums;
 using FinanceManager.Domain.ValueObjects;
@@ -67,12 +68,30 @@ public sealed class RecurringTransaction : AuditableEntity
 
     public bool IsActive { get; private set; }
 
+    public IEnumerable<DateOnly> OccurrencesBetween(DateOnly from, DateOnly to)
+    {
+        if (!IsActive) yield break;
+
+        var anchor = ScheduleStartOn ?? NextOccurrenceOn;
+        for (DateOnly? next = NextOccurrenceOn; next is { } date && date <= to && (EndsOn is null || date <= EndsOn);
+             next = NextScheduledDate(date, anchor))
+        {
+            if (date >= from) yield return date;
+        }
+    }
+
     public void CompleteOccurrence(DateTimeOffset updatedAtUtc)
     {
         ScheduleStartOn ??= NextOccurrenceOn;
-        var current = NextOccurrenceOn;
-        var anchor = ScheduleStartOn.Value;
-        DateOnly? next = Frequency switch
+        var next = NextScheduledDate(NextOccurrenceOn, ScheduleStartOn.Value);
+        if (next is { } date && (EndsOn is null || date <= EndsOn))
+            AdvanceTo(date, updatedAtUtc);
+        else
+            Deactivate(updatedAtUtc);
+    }
+
+    private DateOnly? NextScheduledDate(DateOnly current, DateOnly anchor) =>
+        Frequency switch
         {
             RecurrenceFrequency.Weekly when current.DayNumber <= DateOnly.MaxValue.DayNumber - 7 => current.AddDays(7),
             RecurrenceFrequency.Monthly when current.Year < 9999 || current.Month < 12 =>
@@ -81,12 +100,6 @@ public sealed class RecurringTransaction : AuditableEntity
                 WithScheduledDay(new DateOnly(current.Year + 1, anchor.Month, 1), anchor.Day),
             _ => null
         };
-
-        if (next is { } date && (EndsOn is null || date <= EndsOn))
-            AdvanceTo(date, updatedAtUtc);
-        else
-            Deactivate(updatedAtUtc);
-    }
 
     private static DateOnly WithScheduledDay(DateOnly month, int day) =>
         month.AddDays(Math.Min(day, DateTime.DaysInMonth(month.Year, month.Month)) - 1);

@@ -76,7 +76,8 @@ public sealed class DesktopCreditTests
                 var invoices = (await Call(client, "/invoices")).EnumerateArray().ToArray();
                 var futureInvoice = Assert.Single(invoices, invoice => invoice.GetProperty("billingPeriod").GetString() == "2027-01-01");
                 var currentInvoice = Assert.Single(invoices, invoice => invoice.GetProperty("billingPeriod").GetString() == "2026-12-01");
-                await Call(client, $"/expenses/{Id(futureExpense)}/cancel", new { }, HttpStatusCode.NoContent);
+                await Call(client, $"/expenses/{Id(futureExpense)}", expected: HttpStatusCode.NoContent, method: "DELETE");
+                await Call(client, $"/expenses/{Id(futureExpense)}", expected: HttpStatusCode.NotFound);
                 Assert.Equal(0m, (await Call(client, $"/invoices/{Id(futureInvoice)}")).GetProperty("totalAmount").GetDecimal());
                 await AssertCredit(client, isolatedCard, 149.99m);
                 await Call(client, $"/invoices/{Id(currentInvoice)}/close", new { });
@@ -99,6 +100,7 @@ public sealed class DesktopCreditTests
                     var expense = await accepted.Content.ReadFromJsonAsync<JsonElement>();
                     await Call(client, $"/invoices/{Id(futureInvoice)}/close", new { });
                     await Call(client, $"/expenses/{Id(expense)}/cancel", new { }, HttpStatusCode.Conflict);
+                    await Call(client, $"/expenses/{Id(expense)}", expected: HttpStatusCode.Conflict, method: "DELETE");
                     await AssertCredit(client, isolatedCard, 50m);
                 }
                 finally
@@ -208,6 +210,22 @@ public sealed class DesktopCreditTests
         Assert.Equal(new[] { "2024-01-31", "2024-02-29", "2024-03-31" },
             entries.Select(item => item.GetProperty("occurredOn").GetString()!).Order().ToArray());
         Assert.Equal(-12.50m, (await Call(client, occurrenceReport)).GetProperty("balance").GetDecimal());
+        Assert.Empty((await Call(client, "/recurring-transactions/forecast?from=2024-01-01&to=2024-03-31")).EnumerateArray());
+
+        var openEnded = Id(await Call(client, "/recurring-transactions", new
+        {
+            categoryId, type = 2, amount = 12.50m, currencyCode = "BRL", frequency = 2,
+            nextOccurrenceOn = "2096-01-31", description = "Mensalidade sem prazo"
+        }));
+        const string forecastRange = "/recurring-transactions/forecast?from=2096-02-01&to=2096-04-30";
+        var forecast = (await Call(client, forecastRange)).EnumerateArray()
+            .Where(item => item.GetProperty("recurrenceId").GetGuid() == openEnded).ToArray();
+        Assert.Equal(new[] { "2096-02-29", "2096-03-31", "2096-04-30" },
+            forecast.Select(item => item.GetProperty("occurredOn").GetString()!));
+        Assert.Empty((await Call(client, "/expenses?from=2096-01-01&to=2096-04-30")).EnumerateArray());
+        await Call(client, $"/recurring-transactions/{openEnded}", expected: HttpStatusCode.NoContent, method: "DELETE");
+        Assert.DoesNotContain((await Call(client, forecastRange)).EnumerateArray(),
+            item => item.GetProperty("recurrenceId").GetGuid() == openEnded);
 
         var futureDate = DateTime.Today.AddMonths(2).ToString("yyyy-MM-dd");
         var future = Id(await Call(client, "/recurring-transactions", series with
@@ -215,6 +233,10 @@ public sealed class DesktopCreditTests
             nextOccurrenceOn = futureDate, endsOn = futureDate, description = "Recorrência futura"
         }));
         Assert.Contains((await Call(client, "/recurring-transactions")).EnumerateArray(), item => Id(item) == future);
+        var forecastEnd = DateTime.Today.AddMonths(3).AddDays(1).ToString("yyyy-MM-dd");
+        var oneDay = Assert.Single((await Call(client, $"/recurring-transactions/forecast?from={futureDate}&to={forecastEnd}")).EnumerateArray(),
+            item => item.GetProperty("recurrenceId").GetGuid() == future);
+        Assert.Equal(futureDate, oneDay.GetProperty("occurredOn").GetString());
         Assert.Empty((await Call(client, $"/expenses?from={futureDate}")).EnumerateArray());
         var planned = Id(await Call(client, "/expenses", new
         {
