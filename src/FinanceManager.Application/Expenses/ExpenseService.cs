@@ -68,7 +68,11 @@ public sealed class ExpenseService(IExpenseStore expenseStore)
             nowUtc,
             purchaseId,
             index + 1)).ToList();
-        foreach (var expense in expenses) await expenseStore.AddAsync(expense, cancellationToken);
+        foreach (var expense in expenses)
+        {
+            expense.Confirm(nowUtc);
+            await expenseStore.AddAsync(expense, cancellationToken);
+        }
 
         if (command.PaymentMethod == PaymentMethod.CreditCard)
         {

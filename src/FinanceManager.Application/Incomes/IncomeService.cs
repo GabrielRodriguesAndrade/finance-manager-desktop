@@ -34,6 +34,7 @@ public sealed class IncomeService(IIncomeStore incomeStore)
         }
 
         var income = new Income(userId, command.CategoryId, new Money(command.Amount, command.CurrencyCode), command.OccurredOn, command.Description, nowUtc);
+        income.Confirm(nowUtc);
         await incomeStore.AddAsync(income, cancellationToken);
         await incomeStore.SaveChangesAsync(cancellationToken);
         return ToResponse(income);

@@ -69,7 +69,9 @@ internal sealed class RecurringTransactionConfiguration : IEntityTypeConfigurati
         builder.Property(transaction => transaction.CategoryId).HasColumnType("uuid").IsRequired();
         builder.Property(transaction => transaction.Type).HasConversion<string>().HasMaxLength(7).IsRequired();
         builder.Property(transaction => transaction.Frequency).HasConversion<string>().HasMaxLength(7).IsRequired();
-        builder.Property(transaction => transaction.NextOccurrenceOn).HasColumnType("date").IsRequired();
+        builder.Property(transaction => transaction.NextOccurrenceOn).HasColumnType("date").IsRequired().IsConcurrencyToken();
+        builder.Property(transaction => transaction.ScheduleStartOn).HasColumnType("date");
+        builder.Property(transaction => transaction.IsActive).IsConcurrencyToken();
         builder.Property(transaction => transaction.EndsOn).HasColumnType("date");
         builder.Property(transaction => transaction.Description).HasMaxLength(500);
         builder.Property(transaction => transaction.CreatedAtUtc).HasColumnType("timestamp with time zone").IsRequired();

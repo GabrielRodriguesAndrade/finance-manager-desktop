@@ -53,6 +53,7 @@ public sealed class DesktopCreditTests
                 command.CommandText = """
                     DROP INDEX "IX_invoice_items_ExpenseId";
                     ALTER TABLE invoice_items DROP COLUMN "ExpenseId";
+                    ALTER TABLE recurring_transactions DROP COLUMN "ScheduleStartOn";
                     PRAGMA user_version = 0;
                     """;
                 await command.ExecuteNonQueryAsync();
@@ -66,7 +67,7 @@ public sealed class DesktopCreditTests
                 using var client = Client(app.Urls.Single());
                 await Login(client, account);
                 await AssertCredit(client, isolatedCard, 99.99m);
-                await Call(client, $"/expenses/{firstExpense}/confirm", new { }, HttpStatusCode.NoContent);
+                Assert.Equal(2, (await Call(client, $"/expenses/{firstExpense}")).GetProperty("status").GetInt32());
                 await AssertCredit(client, isolatedCard, 99.99m);
                 var report = await Call(client, "/reports/cash-flow?currency=BRL&from=2026-12-01&to=2026-12-31");
                 Assert.Equal(50.01m, report.GetProperty("confirmedExpense").GetDecimal());
@@ -106,6 +107,7 @@ public sealed class DesktopCreditTests
                 }
 
                 await VerifyInvoiceAndRecurrenceRules(client, category);
+                await VerifyRecurringEntriesAndDeletion(client, category, otherAccount, account);
                 await Login(client, otherAccount);
                 Assert.Empty((await Call(client, "/invoices")).EnumerateArray());
                 await Call(client, $"/expenses/{firstExpense}/cancel", new { }, HttpStatusCode.NotFound);
@@ -121,6 +123,23 @@ public sealed class DesktopCreditTests
 
     private static async Task VerifyInvoiceAndRecurrenceRules(HttpClient client, Guid categoryId)
     {
+        var incomeCategory = Id(await Call(client, "/categories", new { name = "Salário", type = 1, color = "#ace0d0" }));
+        var income = await Call(client, "/incomes", new
+        {
+            categoryId = incomeCategory, amount = 80m, currencyCode = "BRL", occurredOn = "2026-09-02"
+        }, HttpStatusCode.Created);
+        var expense = await Call(client, "/expenses", new
+        {
+            categoryId, amount = 15m, currencyCode = "BRL", occurredOn = "2026-09-03", paymentMethod = 1
+        }, HttpStatusCode.Created);
+        Assert.Equal(2, income.GetProperty("status").GetInt32());
+        Assert.Equal(2, expense.GetProperty("status").GetInt32());
+        const string septemberReport = "/reports/cash-flow?currency=BRL&from=2026-09-01&to=2026-09-30";
+        Assert.Equal(65m, (await Call(client, septemberReport)).GetProperty("balance").GetDecimal());
+        await Call(client, $"/incomes/{Id(income)}/cancel", new { }, HttpStatusCode.NoContent);
+        await Call(client, $"/expenses/{Id(expense)}/cancel", new { }, HttpStatusCode.NoContent);
+        Assert.Equal(0m, (await Call(client, septemberReport)).GetProperty("balance").GetDecimal());
+
         var card = Id(await Call(client, "/credit-cards", new
         {
             name = "Cartão de teste mensal", creditLimit = 100m, currencyCode = "BRL", closingDay = 20, dueDay = 25
@@ -174,6 +193,48 @@ public sealed class DesktopCreditTests
         Assert.Equal(description, listed.GetProperty("description").GetString());
     }
 
+    private static async Task VerifyRecurringEntriesAndDeletion(HttpClient client, Guid categoryId, object otherAccount, object account)
+    {
+        const string occurrenceReport = "/reports/cash-flow?currency=BRL&from=2024-02-01&to=2024-02-29";
+        var series = new
+        {
+            categoryId, type = 2, amount = 12.50m, currencyCode = "BRL", frequency = 2,
+            nextOccurrenceOn = "2024-01-31", endsOn = "2024-03-31", description = "Despesa recorrente"
+        };
+        var recurrence = Id(await Call(client, "/recurring-transactions", series));
+        await Call(client, "/recurring-transactions/sync", new { }, HttpStatusCode.NoContent);
+        await Call(client, "/recurring-transactions/sync", new { }, HttpStatusCode.NoContent);
+        var entries = (await Call(client, "/expenses?from=2024-01-01&to=2024-03-31")).EnumerateArray().ToArray();
+        Assert.Equal(new[] { "2024-01-31", "2024-02-29", "2024-03-31" },
+            entries.Select(item => item.GetProperty("occurredOn").GetString()!).Order().ToArray());
+        Assert.Equal(-12.50m, (await Call(client, occurrenceReport)).GetProperty("balance").GetDecimal());
+
+        var futureDate = DateTime.Today.AddMonths(2).ToString("yyyy-MM-dd");
+        var future = Id(await Call(client, "/recurring-transactions", series with
+        {
+            nextOccurrenceOn = futureDate, endsOn = futureDate, description = "Recorrência futura"
+        }));
+        Assert.Contains((await Call(client, "/recurring-transactions")).EnumerateArray(), item => Id(item) == future);
+        Assert.Empty((await Call(client, $"/expenses?from={futureDate}")).EnumerateArray());
+        var planned = Id(await Call(client, "/expenses", new
+        {
+            categoryId, amount = 5m, currencyCode = "BRL", occurredOn = futureDate, paymentMethod = 1
+        }, HttpStatusCode.Created));
+        Assert.Contains((await Call(client, $"/expenses?from={futureDate}")).EnumerateArray(), item => Id(item) == planned);
+
+        await Login(client, otherAccount);
+        await Call(client, $"/recurring-transactions/{future}", expected: HttpStatusCode.NotFound, method: "DELETE");
+        await Login(client, account);
+        await Call(client, $"/recurring-transactions/{future}", expected: HttpStatusCode.NoContent, method: "DELETE");
+        await Call(client, $"/recurring-transactions/{recurrence}", expected: HttpStatusCode.NoContent, method: "DELETE");
+        Assert.Equal(-12.50m, (await Call(client, occurrenceReport)).GetProperty("balance").GetDecimal());
+
+        var february = Assert.Single(entries, item => item.GetProperty("occurredOn").GetString() == "2024-02-29");
+        await Call(client, $"/expenses/{Id(february)}", expected: HttpStatusCode.NoContent, method: "DELETE");
+        await Call(client, "/recurring-transactions/sync", new { }, HttpStatusCode.NoContent);
+        Assert.Equal(0m, (await Call(client, occurrenceReport)).GetProperty("balance").GetDecimal());
+    }
+
     private static HttpClient Client(string origin)
     {
         var client = new HttpClient { BaseAddress = new Uri(origin) };
@@ -192,9 +253,9 @@ public sealed class DesktopCreditTests
     private static async Task AssertCredit(HttpClient client, Guid card, decimal expected) =>
         Assert.Equal(expected, (await Call(client, $"/credit-cards/{card}")).GetProperty("availableLimit").GetDecimal());
 
-    private static async Task<JsonElement> Call(HttpClient client, string path, object? payload = null, HttpStatusCode? expected = null)
+    private static async Task<JsonElement> Call(HttpClient client, string path, object? payload = null, HttpStatusCode? expected = null, string? method = null)
     {
-        using var response = payload is null
+        using var response = method == "DELETE" ? await client.DeleteAsync("/api" + path) : payload is null
             ? await client.GetAsync("/api" + path)
             : await client.PostAsJsonAsync("/api" + path, payload);
         var body = await response.Content.ReadAsStringAsync();

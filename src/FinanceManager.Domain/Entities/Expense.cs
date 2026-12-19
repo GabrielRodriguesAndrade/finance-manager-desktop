@@ -100,7 +100,8 @@ public sealed class Expense : AuditableEntity
 
     public void Cancel(DateTimeOffset updatedAtUtc)
     {
-        EnsurePending();
+        if (Status == TransactionStatus.Cancelled)
+            throw new InvalidOperationException("The expense is already cancelled.");
         Status = TransactionStatus.Cancelled;
         Version++;
         MarkUpdated(updatedAtUtc);

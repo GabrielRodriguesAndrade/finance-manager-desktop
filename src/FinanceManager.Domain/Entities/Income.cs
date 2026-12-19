@@ -58,7 +58,8 @@ public sealed class Income : AuditableEntity
 
     public void Cancel(DateTimeOffset updatedAtUtc)
     {
-        EnsurePending();
+        if (Status == TransactionStatus.Cancelled)
+            throw new InvalidOperationException("The income is already cancelled.");
         Status = TransactionStatus.Cancelled;
         Version++;
         MarkUpdated(updatedAtUtc);

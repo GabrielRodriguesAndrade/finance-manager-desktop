@@ -26,10 +26,10 @@ public sealed class RecurringTransaction : AuditableEntity
     {
         EnsureNotEmpty(userId, nameof(userId));
         EnsureNotEmpty(categoryId, nameof(categoryId));
-        ArgumentOutOfRangeException.ThrowIfEqual(type, default, nameof(type));
+        if (!Enum.IsDefined(type)) throw new ArgumentOutOfRangeException(nameof(type));
         ArgumentNullException.ThrowIfNull(amount);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(amount.Amount, 0m, nameof(amount));
-        ArgumentOutOfRangeException.ThrowIfEqual(frequency, default, nameof(frequency));
+        if (!Enum.IsDefined(frequency)) throw new ArgumentOutOfRangeException(nameof(frequency));
 
         if (endsOn is { } endDate)
         {
@@ -42,6 +42,7 @@ public sealed class RecurringTransaction : AuditableEntity
         Amount = amount;
         Frequency = frequency;
         NextOccurrenceOn = nextOccurrenceOn;
+        ScheduleStartOn = nextOccurrenceOn;
         EndsOn = endsOn;
         Description = DomainGuard.OptionalText(description, 500, nameof(description));
         IsActive = true;
@@ -58,12 +59,37 @@ public sealed class RecurringTransaction : AuditableEntity
     public RecurrenceFrequency Frequency { get; private set; }
 
     public DateOnly NextOccurrenceOn { get; private set; }
+    public DateOnly? ScheduleStartOn { get; private set; }
 
     public DateOnly? EndsOn { get; private set; }
 
     public string? Description { get; private set; }
 
     public bool IsActive { get; private set; }
+
+    public void CompleteOccurrence(DateTimeOffset updatedAtUtc)
+    {
+        ScheduleStartOn ??= NextOccurrenceOn;
+        var current = NextOccurrenceOn;
+        var anchor = ScheduleStartOn.Value;
+        DateOnly? next = Frequency switch
+        {
+            RecurrenceFrequency.Weekly when current.DayNumber <= DateOnly.MaxValue.DayNumber - 7 => current.AddDays(7),
+            RecurrenceFrequency.Monthly when current.Year < 9999 || current.Month < 12 =>
+                WithScheduledDay(new DateOnly(current.Year, current.Month, 1).AddMonths(1), anchor.Day),
+            RecurrenceFrequency.Yearly when current.Year < 9999 =>
+                WithScheduledDay(new DateOnly(current.Year + 1, anchor.Month, 1), anchor.Day),
+            _ => null
+        };
+
+        if (next is { } date && (EndsOn is null || date <= EndsOn))
+            AdvanceTo(date, updatedAtUtc);
+        else
+            Deactivate(updatedAtUtc);
+    }
+
+    private static DateOnly WithScheduledDay(DateOnly month, int day) =>
+        month.AddDays(Math.Min(day, DateTime.DaysInMonth(month.Year, month.Month)) - 1);
 
     public void AdvanceTo(DateOnly nextOccurrenceOn, DateTimeOffset updatedAtUtc)
     {

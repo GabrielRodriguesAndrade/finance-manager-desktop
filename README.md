@@ -10,7 +10,7 @@ O Finance Manager é um aplicativo para Windows que ajuda você a acompanhar o d
 
 Em **Lançamentos**, registre uma receita ou despesa com valor, data e categoria. Por exemplo, um pagamento pode entrar em **Salário** e uma compra no mercado em **Alimentação**. As categorias ajudam a entender para onde foi o dinheiro quando você consultar o mês.
 
-Um lançamento comum começa como **pendente**. Quando o dinheiro entrar ou a despesa acontecer, confirme o registro. Se a movimentação for descartada, você pode cancelá-la enquanto estiver pendente. A **Visão geral** mostra os totais do período. Receitas e despesas comuns entram no saldo quando confirmadas, e compras no crédito são consideradas no mês da fatura.
+Receitas e despesas novas entram no saldo assim que são registradas. Compras no crédito são consideradas no mês da fatura. Se precisar corrigir um lançamento, você pode cancelá-lo. Lançamentos antigos que já estavam pendentes mantêm a opção de confirmação. Em **Gerenciar categorias**, escolha uma cor da paleta pastel para cada nova categoria.
 
 ## Como funcionam os cartões
 
@@ -21,7 +21,7 @@ Em **Cartões e faturas**, você pode consultar o limite disponível, fechar uma
 ## Planejamento e relatórios
 
 - **Metas** guardam o valor e o prazo de um objetivo, como juntar R$ 3.000 para uma viagem.
-- **Recorrências** registram o valor, a frequência e a próxima data de compromissos como aluguel, salário ou assinaturas. O registro da movimentação continua sendo feito em **Lançamentos**.
+- **Recorrências** registram o valor, a frequência e a próxima data de compromissos como aluguel, salário ou assinaturas. Ao carregar o painel, o aplicativo registra as ocorrências até a data atual e atualiza o saldo do mês correspondente. Excluir uma recorrência encerra os próximos lançamentos e preserva os que já foram registrados.
 - **Relatórios** ajudam a comparar entradas e saídas por mês e exportar os dados em CSV, Excel ou PDF.
 
 ## Como começar
@@ -30,7 +30,7 @@ Instale pelo arquivo MSI e abra **Finance Manager** no menu Iniciar. Crie uma co
 
 Seus dados ficam no seu computador. Para guardar uma cópia antes de atualizar, feche o aplicativo e copie o arquivo `%LOCALAPPDATA%\FinanceManager\finance-manager.db`. Na primeira abertura depois da atualização, o app atualiza o banco local em uma transação.
 
-O limite do cartão inclui as parcelas em faturas abertas ou fechadas até o pagamento. Você pode cancelar uma parcela pendente vinculada a uma fatura aberta. Ao atualizar, vínculos antigos com mais de uma correspondência possível são preservados na fatura e ficam indisponíveis para cancelamento pelo lançamento.
+O limite do cartão inclui as parcelas em faturas abertas ou fechadas até o pagamento. Você pode cancelar uma parcela vinculada a uma fatura aberta. Ao atualizar, vínculos antigos com mais de uma correspondência possível são preservados na fatura e ficam indisponíveis para cancelamento pelo lançamento.
 
 <details>
 <summary>Como compilar a partir do código</summary>

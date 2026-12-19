@@ -5,7 +5,7 @@ namespace FinanceManager.Infrastructure.Persistence;
 
 public static class DesktopDatabase
 {
-    private const int CurrentVersion = 1;
+    private const int CurrentVersion = 2;
 
     public static async Task InitializeAsync(FinanceManagerDbContext database, CancellationToken cancellationToken)
     {
@@ -29,7 +29,19 @@ public static class DesktopDatabase
                     await database.Database.ExecuteSqlRawAsync(LinkLegacyExpenses, cancellationToken);
             }
 
-            await database.Database.ExecuteSqlRawAsync("PRAGMA user_version = 1;", cancellationToken);
+        }
+
+        if (version < 2)
+        {
+            if (!created)
+            {
+                command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('recurring_transactions') WHERE name = 'ScheduleStartOn';";
+                if (Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 0)
+                    await database.Database.ExecuteSqlRawAsync(
+                        """ALTER TABLE recurring_transactions ADD COLUMN "ScheduleStartOn" TEXT NULL;""", cancellationToken);
+            }
+
+            await database.Database.ExecuteSqlRawAsync("PRAGMA user_version = 2;", cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
